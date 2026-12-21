@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../core/inference/inference_service.dart';
 import '../models/message.dart';
+import 'history_store.dart';
 
 class ChatController extends ChangeNotifier {
   ChatController(this._inference);
@@ -14,6 +15,18 @@ class ChatController extends ChangeNotifier {
   String? error;
   int _counter = 0;
 
+  Future<void> loadHistory() async {
+    final stored = await HistoryStore.instance.load();
+    if (stored.isEmpty) return;
+    messages.addAll(stored);
+    _counter = stored.length;
+    notifyListeners();
+  }
+
+  void _persist(ChatMessage m) {
+    HistoryStore.instance.upsert(m, messages.indexWhere((x) => x.id == m.id));
+  }
+
   Future<void> disposeService() => _inference.dispose();
 
   Future<void> send(String prompt) async {
@@ -22,12 +35,14 @@ class ChatController extends ChangeNotifier {
 
     error = null;
     generating = true;
-    messages.add(ChatMessage(
-      id: 'u${_counter++}',
-      role: MessageRole.user,
-      text: trimmed,
-      createdAt: DateTime.now(),
-    ));
+    messages.add(
+      ChatMessage(
+        id: 'u${_counter++}',
+        role: MessageRole.user,
+        text: trimmed,
+        createdAt: DateTime.now(),
+      ),
+    );
     final pending = ChatMessage(
       id: 'a${_counter++}',
       role: MessageRole.assistant,
@@ -36,6 +51,8 @@ class ChatController extends ChangeNotifier {
       isStreaming: true,
     );
     messages.add(pending);
+    _persist(messages[messages.length - 2]);
+    _persist(pending);
     notifyListeners();
 
     if (!await _inference.isReady()) {
@@ -76,6 +93,7 @@ class ChatController extends ChangeNotifier {
       final i = messages.indexWhere((m) => m.id == pending.id);
       if (i >= 0) {
         messages[i] = messages[i].copyWith(isStreaming: false);
+        _persist(messages[i]);
       }
       generating = false;
       notifyListeners();
@@ -90,6 +108,7 @@ class ChatController extends ChangeNotifier {
   void clear() {
     messages.clear();
     error = null;
+    HistoryStore.instance.clear();
     notifyListeners();
   }
 }

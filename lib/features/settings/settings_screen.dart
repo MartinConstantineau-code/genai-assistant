@@ -49,7 +49,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          Text('Inference backend', style: Theme.of(context).textTheme.titleMedium),
+          Text(
+            'Inference backend',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
           RadioGroup<BackendKind>(
             groupValue: settings.backend,
             onChanged: (v) => setState(() => settings.backend = v!),
@@ -57,12 +60,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 RadioListTile<BackendKind>(
                   title: Text('On-device (Gemma)'),
-                  subtitle: Text('Free, private, offline. Downloads a model once.'),
+                  subtitle: Text(
+                    'Free, private, offline. Downloads a model once.',
+                  ),
                   value: BackendKind.onDevice,
                 ),
                 RadioListTile<BackendKind>(
                   title: Text('Cloud (Gemini API)'),
-                  subtitle: Text('Uses your own API key. Data leaves the device.'),
+                  subtitle: Text(
+                    'Uses your own API key. Data leaves the device.',
+                  ),
                   value: BackendKind.cloud,
                 ),
               ],

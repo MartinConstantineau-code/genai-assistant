@@ -11,10 +11,7 @@ import 'inference_service.dart';
 /// Despite the name, this backend is model-agnostic: Gemma, Qwen, Phi and
 /// Llama `.task`/`.litertlm` bundles all run through the same plugin.
 class LocalGemmaService implements InferenceService {
-  LocalGemmaService({
-    required this.modelUrl,
-    this.huggingFaceToken,
-  });
+  LocalGemmaService({required this.modelUrl, this.huggingFaceToken});
 
   /// Default: Qwen2.5-1.5B-Instruct q8 — Apache-licensed, downloads
   /// anonymously from litert-community (no HuggingFace token needed).
@@ -53,7 +50,9 @@ class LocalGemmaService implements InferenceService {
   Stream<String> generate(List<app.ChatMessage> history, String prompt) async* {
     final chat = _chat;
     if (chat == null) {
-      throw StateError('Model not initialized — download it from Settings first.');
+      throw StateError(
+        'Model not initialized — download it from Settings first.',
+      );
     }
     await chat.addQuery(Message.text(text: prompt));
     await for (final response in chat.generateChatResponseAsync()) {

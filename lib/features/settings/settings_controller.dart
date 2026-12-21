@@ -59,8 +59,7 @@ class SettingsController extends ChangeNotifier {
       case BackendKind.onDevice:
         return LocalGemmaService(
           modelUrl: modelUrl,
-          huggingFaceToken:
-              huggingFaceToken.isEmpty ? null : huggingFaceToken,
+          huggingFaceToken: huggingFaceToken.isEmpty ? null : huggingFaceToken,
         );
       case BackendKind.cloud:
         return CloudGeminiService(apiKey: geminiApiKey);

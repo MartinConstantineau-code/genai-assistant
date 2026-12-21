@@ -16,10 +16,10 @@ class ChatMessage {
   final bool isStreaming;
 
   ChatMessage copyWith({String? text, bool? isStreaming}) => ChatMessage(
-        id: id,
-        role: role,
-        text: text ?? this.text,
-        createdAt: createdAt,
-        isStreaming: isStreaming ?? this.isStreaming,
-      );
+    id: id,
+    role: role,
+    text: text ?? this.text,
+    createdAt: createdAt,
+    isStreaming: isStreaming ?? this.isStreaming,
+  );
 }

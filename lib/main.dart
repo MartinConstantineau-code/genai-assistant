@@ -10,8 +10,9 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = await SettingsController.load();
   await FlutterGemma.initialize(
-    huggingFaceToken:
-        settings.huggingFaceToken.isEmpty ? null : settings.huggingFaceToken,
+    huggingFaceToken: settings.huggingFaceToken.isEmpty
+        ? null
+        : settings.huggingFaceToken,
   );
   runApp(GenAiApp(settings: settings));
 }
@@ -32,13 +33,14 @@ class _GenAiAppState extends State<GenAiApp> {
   void initState() {
     super.initState();
     _chat = ChatController(widget.settings.buildService());
+    _chat.loadHistory();
     widget.settings.addListener(_onSettingsChanged);
   }
 
   void _onSettingsChanged() {
     _chat.disposeService();
     setState(() {
-      _chat = ChatController(widget.settings.buildService());
+      _chat = ChatController(widget.settings.buildService())..loadHistory();
     });
   }
 

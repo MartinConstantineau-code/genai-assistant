@@ -19,24 +19,22 @@ class CloudGeminiService implements InferenceService {
 
   @override
   Future<void> initialize({void Function(int progress)? onProgress}) async {
-    _model ??= GenerativeModel(
-      model: 'gemini-2.0-flash',
-      apiKey: apiKey,
-    );
+    _model ??= GenerativeModel(model: 'gemini-2.0-flash', apiKey: apiKey);
   }
 
   @override
   Stream<String> generate(List<app.ChatMessage> history, String prompt) async* {
     final model = _model;
     if (model == null) {
-      throw StateError('Gemini not initialized — enter an API key in Settings.');
+      throw StateError(
+        'Gemini not initialized — enter an API key in Settings.',
+      );
     }
     final contents = [
       for (final m in history.where((m) => m.text.isNotEmpty))
-        Content(
-          m.role == app.MessageRole.user ? 'user' : 'model',
-          [TextPart(m.text)],
-        ),
+        Content(m.role == app.MessageRole.user ? 'user' : 'model', [
+          TextPart(m.text),
+        ]),
       Content('user', [TextPart(prompt)]),
     ];
     await for (final chunk in model.generateContentStream(contents)) {
