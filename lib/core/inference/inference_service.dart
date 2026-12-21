@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../../features/models/message.dart';
 
 /// Abstraction over inference backends.
@@ -18,7 +20,13 @@ abstract class InferenceService {
   Future<void> initialize({void Function(int progress)? onProgress});
 
   /// Stream tokens for a single turn given the conversation so far.
-  Stream<String> generate(List<ChatMessage> history, String prompt);
+  /// [imageBytes] attaches an image to the current turn — only meaningful
+  /// for vision-capable models.
+  Stream<String> generate(
+    List<ChatMessage> history,
+    String prompt, {
+    Uint8List? imageBytes,
+  });
 
   Future<void> dispose();
 }

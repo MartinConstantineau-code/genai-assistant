@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter_gemma/flutter_gemma.dart';
 
 import '../../features/models/message.dart' as app;
@@ -13,10 +15,11 @@ import 'inference_service.dart';
 class LocalGemmaService implements InferenceService {
   LocalGemmaService({required this.modelUrl, this.huggingFaceToken});
 
-  /// Default: Qwen2.5-1.5B-Instruct q8 — Apache-licensed, downloads
-  /// anonymously from litert-community (no HuggingFace token needed).
+  /// Default: Qwen2-VL-2B — vision + text, downloads anonymously from
+  /// litert-community (no HuggingFace token needed). One model covers
+  /// both plain chat and image input.
   static const defaultModelUrl =
-      'https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task';
+      'https://huggingface.co/litert-community/Qwen2-VL-2B/resolve/main/Qwen2-VL-2B.litertlm';
 
   final String modelUrl;
   final String? huggingFaceToken;
@@ -33,8 +36,13 @@ class LocalGemmaService implements InferenceService {
   @override
   Future<void> initialize({void Function(int progress)? onProgress}) async {
     if (_chat != null) return;
-    var builder = FlutterGemma.installModel(modelType: ModelType.qwen)
-        .fromNetwork(modelUrl, token: huggingFaceToken);
+    final fileType = modelUrl.endsWith('.litertlm')
+        ? ModelFileType.litertlm
+        : ModelFileType.task;
+    var builder = FlutterGemma.installModel(
+      modelType: ModelType.qwen,
+      fileType: fileType,
+    ).fromNetwork(modelUrl, token: huggingFaceToken);
     if (onProgress != null) builder = builder.withProgress(onProgress);
     await builder.install();
     _model = await FlutterGemma.getActiveModel(maxTokens: 2048);
@@ -43,18 +51,31 @@ class LocalGemmaService implements InferenceService {
       topK: 40,
       topP: 0.95,
       tokenBuffer: 256,
+      supportImage: true,
     );
   }
 
   @override
-  Stream<String> generate(List<app.ChatMessage> history, String prompt) async* {
+  Stream<String> generate(
+    List<app.ChatMessage> history,
+    String prompt, {
+    Uint8List? imageBytes,
+  }) async* {
     final chat = _chat;
     if (chat == null) {
       throw StateError(
         'Model not initialized — download it from Settings first.',
       );
     }
-    await chat.addQuery(Message.text(text: prompt));
+    await chat.addQuery(
+      imageBytes != null
+          ? Message.withImage(
+              text: prompt,
+              imageBytes: imageBytes,
+              isUser: true,
+            )
+          : Message.text(text: prompt, isUser: true),
+    );
     await for (final response in chat.generateChatResponseAsync()) {
       if (response is TextResponse) {
         yield response.token;

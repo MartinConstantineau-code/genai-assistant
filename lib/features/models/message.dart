@@ -7,6 +7,7 @@ class ChatMessage {
     required this.text,
     required this.createdAt,
     this.isStreaming = false,
+    this.imagePath,
   });
 
   final String id;
@@ -14,6 +15,7 @@ class ChatMessage {
   final String text;
   final DateTime createdAt;
   final bool isStreaming;
+  final String? imagePath;
 
   ChatMessage copyWith({String? text, bool? isStreaming}) => ChatMessage(
     id: id,

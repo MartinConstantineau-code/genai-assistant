@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 
 import '../../core/inference/inference_service.dart';
@@ -29,9 +31,9 @@ class ChatController extends ChangeNotifier {
 
   Future<void> disposeService() => _inference.dispose();
 
-  Future<void> send(String prompt) async {
+  Future<void> send(String prompt, {String? imagePath}) async {
     final trimmed = prompt.trim();
-    if (trimmed.isEmpty || generating) return;
+    if ((trimmed.isEmpty && imagePath == null) || generating) return;
 
     error = null;
     generating = true;
@@ -76,9 +78,13 @@ class ChatController extends ChangeNotifier {
 
     final buffer = StringBuffer();
     try {
+      final imageBytes = imagePath != null
+          ? await File(imagePath).readAsBytes()
+          : null;
       await for (final token in _inference.generate(
         List.unmodifiable(messages),
         trimmed,
+        imageBytes: imageBytes,
       )) {
         buffer.write(token);
         final i = messages.indexWhere((m) => m.id == pending.id);

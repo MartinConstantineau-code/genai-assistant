@@ -1,4 +1,8 @@
+import 'dart:io';
+
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import '../models/message.dart';
 import 'chat_controller.dart';
@@ -16,6 +20,17 @@ class ChatScreen extends StatefulWidget {
 class _ChatScreenState extends State<ChatScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
+  final _picker = ImagePicker();
+  XFile? _pendingImage;
+
+  Future<void> _pickImage() async {
+    final picked = await _picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1024,
+      maxHeight: 1024,
+    );
+    if (picked != null) setState(() => _pendingImage = picked);
+  }
 
   @override
   void dispose() {
@@ -26,8 +41,10 @@ class _ChatScreenState extends State<ChatScreen> {
 
   void _send() {
     final text = _input.text;
+    final image = _pendingImage;
     _input.clear();
-    widget.controller.send(text);
+    setState(() => _pendingImage = null);
+    widget.controller.send(text, imagePath: image?.path);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.jumpTo(_scroll.position.maxScrollExtent);
@@ -104,6 +121,9 @@ class _ChatScreenState extends State<ChatScreen> {
                   controller: _input,
                   enabled: !widget.controller.generating,
                   onSend: _send,
+                  pendingImage: _pendingImage,
+                  onPickImage: _pickImage,
+                  onClearImage: () => setState(() => _pendingImage = null),
                 ),
               ],
             );
@@ -137,48 +157,150 @@ class _MessageBubble extends StatelessWidget {
               : colors.surfaceContainerHighest,
           borderRadius: BorderRadius.circular(16),
         ),
-        child: Text(
-          message.isStreaming && message.text.isEmpty ? '…' : message.text,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (message.imagePath != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: Image.file(
+                    File(message.imagePath!),
+                    height: 160,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+            Text(
+              message.isStreaming && message.text.isEmpty ? '…' : message.text,
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _Composer extends StatelessWidget {
+class _Composer extends StatefulWidget {
   const _Composer({
     required this.controller,
     required this.enabled,
     required this.onSend,
+    this.pendingImage,
+    this.onPickImage,
+    this.onClearImage,
   });
 
   final TextEditingController controller;
   final bool enabled;
   final VoidCallback onSend;
+  final XFile? pendingImage;
+  final VoidCallback? onPickImage;
+  final VoidCallback? onClearImage;
+
+  @override
+  State<_Composer> createState() => _ComposerState();
+}
+
+class _ComposerState extends State<_Composer> {
+  final _speech = SpeechToText();
+  bool _listening = false;
+  bool _speechAvailable = false;
+
+  Future<void> _toggleListening() async {
+    if (_listening) {
+      await _speech.stop();
+      setState(() => _listening = false);
+      return;
+    }
+    _speechAvailable = await _speech.initialize();
+    if (!_speechAvailable) return;
+    setState(() => _listening = true);
+    await _speech.listen(
+      onResult: (result) {
+        widget.controller.text = result.recognizedWords;
+        widget.controller.selection = TextSelection.collapsed(
+          offset: widget.controller.text.length,
+        );
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _speech.stop();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final image = widget.pendingImage;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-      child: Row(
+      child: Column(
         children: [
-          Expanded(
-            child: TextField(
-              controller: controller,
-              enabled: enabled,
-              textInputAction: TextInputAction.send,
-              onSubmitted: (_) => onSend(),
-              decoration: const InputDecoration(
-                hintText: 'Message',
-                border: OutlineInputBorder(),
-                isDense: true,
+          if (image != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.file(
+                        File(image.path),
+                        height: 72,
+                        width: 72,
+                        fit: BoxFit.cover,
+                      ),
+                    ),
+                    Positioned(
+                      top: 0,
+                      right: 0,
+                      child: GestureDetector(
+                        onTap: widget.onClearImage,
+                        child: const Icon(Icons.cancel, size: 20),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 8),
-          IconButton.filled(
-            onPressed: enabled ? onSend : null,
-            icon: const Icon(Icons.send),
+          Row(
+            children: [
+              IconButton(
+                onPressed: widget.enabled ? widget.onPickImage : null,
+                icon: const Icon(Icons.image_outlined),
+                tooltip: 'Attach image',
+              ),
+              Expanded(
+                child: TextField(
+                  controller: widget.controller,
+                  enabled: widget.enabled,
+                  textInputAction: TextInputAction.send,
+                  onSubmitted: (_) => widget.onSend(),
+                  decoration: InputDecoration(
+                    hintText: _listening ? 'Listening…' : 'Message',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton(
+                onPressed: widget.enabled ? _toggleListening : null,
+                icon: Icon(_listening ? Icons.mic : Icons.mic_none),
+                color: _listening ? Theme.of(context).colorScheme.error : null,
+                tooltip: _listening ? 'Stop listening' : 'Voice input',
+              ),
+              IconButton.filled(
+                onPressed: widget.enabled ? widget.onSend : null,
+                icon: const Icon(Icons.send),
+              ),
+            ],
           ),
         ],
       ),

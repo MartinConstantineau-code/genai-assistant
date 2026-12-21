@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import '../../features/models/message.dart';
 import 'inference_service.dart';
 
@@ -14,7 +16,11 @@ class MockInferenceService implements InferenceService {
   Future<void> initialize({void Function(int progress)? onProgress}) async {}
 
   @override
-  Stream<String> generate(List<ChatMessage> history, String prompt) async* {
+  Stream<String> generate(
+    List<ChatMessage> history,
+    String prompt, {
+    Uint8List? imageBytes,
+  }) async* {
     final response =
         'This is a local mock response. Wire up flutter_gemma for on-device '
         'inference. You said: "$prompt"';

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:google_generative_ai/google_generative_ai.dart';
 
 import '../../features/models/message.dart' as app;
@@ -23,7 +25,11 @@ class CloudGeminiService implements InferenceService {
   }
 
   @override
-  Stream<String> generate(List<app.ChatMessage> history, String prompt) async* {
+  Stream<String> generate(
+    List<app.ChatMessage> history,
+    String prompt, {
+    Uint8List? imageBytes,
+  }) async* {
     final model = _model;
     if (model == null) {
       throw StateError(
@@ -35,7 +41,10 @@ class CloudGeminiService implements InferenceService {
         Content(m.role == app.MessageRole.user ? 'user' : 'model', [
           TextPart(m.text),
         ]),
-      Content('user', [TextPart(prompt)]),
+      Content('user', [
+        TextPart(prompt),
+        if (imageBytes != null) DataPart('image/jpeg', imageBytes),
+      ]),
     ];
     await for (final chunk in model.generateContentStream(contents)) {
       final text = chunk.text;

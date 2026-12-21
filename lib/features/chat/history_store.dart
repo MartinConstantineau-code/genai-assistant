@@ -22,11 +22,16 @@ class HistoryStore {
     try {
       return _db = await openDatabase(
         p.join(await getDatabasesPath(), 'chat_history.db'),
-        version: 1,
+        version: 2,
+        onUpgrade: (db, oldV, newV) async {
+          if (oldV < 2) {
+            await db.execute('ALTER TABLE $_table ADD COLUMN image_path TEXT');
+          }
+        },
         onCreate: (db, _) => db.execute(
           'CREATE TABLE $_table('
           'id TEXT PRIMARY KEY, role TEXT, text TEXT, '
-          'created_at INTEGER, seq INTEGER)',
+          'created_at INTEGER, seq INTEGER, image_path TEXT)',
         ),
       );
     } catch (_) {
