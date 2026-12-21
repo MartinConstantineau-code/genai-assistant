@@ -1,3 +1,4 @@
+import 'package:flutter_gemma/flutter_gemma.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'features/chat/chat_controller.dart';
@@ -8,6 +9,10 @@ import 'features/settings/settings_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = await SettingsController.load();
+  await FlutterGemma.initialize(
+    huggingFaceToken:
+        settings.huggingFaceToken.isEmpty ? null : settings.huggingFaceToken,
+  );
   runApp(GenAiApp(settings: settings));
 }
 
