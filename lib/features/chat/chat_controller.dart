@@ -10,6 +10,7 @@ class ChatController extends ChangeNotifier {
 
   final List<ChatMessage> messages = [];
   bool generating = false;
+  int? downloadProgress;
   String? error;
   int _counter = 0;
 
@@ -20,15 +21,6 @@ class ChatController extends ChangeNotifier {
     if (trimmed.isEmpty || generating) return;
 
     error = null;
-    if (!await _inference.isReady()) {
-      try {
-        await _inference.initialize();
-      } catch (e) {
-        error = 'Backend setup failed: $e';
-        notifyListeners();
-        return;
-      }
-    }
     generating = true;
     messages.add(ChatMessage(
       id: 'u${_counter++}',
@@ -45,6 +37,25 @@ class ChatController extends ChangeNotifier {
     );
     messages.add(pending);
     notifyListeners();
+
+    if (!await _inference.isReady()) {
+      try {
+        await _inference.initialize(
+          onProgress: (p) {
+            downloadProgress = p;
+            notifyListeners();
+          },
+        );
+      } catch (e) {
+        error = 'Backend setup failed: $e';
+        messages.removeWhere((m) => m.id == pending.id);
+        generating = false;
+        downloadProgress = null;
+        notifyListeners();
+        return;
+      }
+    }
+    downloadProgress = null;
 
     final buffer = StringBuffer();
     try {

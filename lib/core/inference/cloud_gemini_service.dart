@@ -18,7 +18,7 @@ class CloudGeminiService implements InferenceService {
   Future<bool> isReady() async => apiKey.isNotEmpty;
 
   @override
-  Future<void> initialize() async {
+  Future<void> initialize({void Function(int progress)? onProgress}) async {
     _model ??= GenerativeModel(
       model: 'gemini-2.0-flash',
       apiKey: apiKey,

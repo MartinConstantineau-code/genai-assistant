@@ -13,7 +13,9 @@ abstract class InferenceService {
   Future<bool> isReady();
 
   /// Prepare the backend (download/load model, validate keys).
-  Future<void> initialize();
+  /// [onProgress] reports download progress 0-100 when a model fetch
+  /// is involved; it is never called for lightweight backends.
+  Future<void> initialize({void Function(int progress)? onProgress});
 
   /// Stream tokens for a single turn given the conversation so far.
   Stream<String> generate(List<ChatMessage> history, String prompt);

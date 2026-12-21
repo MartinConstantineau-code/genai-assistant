@@ -11,7 +11,7 @@ class MockInferenceService implements InferenceService {
   Future<bool> isReady() async => true;
 
   @override
-  Future<void> initialize() async {}
+  Future<void> initialize({void Function(int progress)? onProgress}) async {}
 
   @override
   Stream<String> generate(List<ChatMessage> history, String prompt) async* {

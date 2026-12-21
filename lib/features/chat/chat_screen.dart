@@ -60,6 +60,23 @@ class _ChatScreenState extends State<ChatScreen> {
           builder: (context, _) {
             return Column(
               children: [
+                if (widget.controller.downloadProgress != null)
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Downloading on-device model — ${widget.controller.downloadProgress}% (first use only)',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(
+                          value: widget.controller.downloadProgress! / 100,
+                        ),
+                      ],
+                    ),
+                  ),
                 if (widget.controller.error != null)
                   MaterialBanner(
                     content: Text(widget.controller.error!),

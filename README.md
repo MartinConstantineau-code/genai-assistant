@@ -33,12 +33,13 @@ are swappable without touching UI.
 
 ## On-device model setup
 
-Gemma `.task` bundles are hosted on HuggingFace behind the Gemma license:
+The default model is **Qwen2.5-1.5B-Instruct** (q8, ~1.7 GB) from
+litert-community — Apache-licensed, downloads anonymously, no token needed.
+It downloads once on first use and runs offline afterwards.
 
-1. Accept the license at https://huggingface.co/google/gemma-3n-E2B-it-litert-preview
-2. Create a free read token at https://huggingface.co/settings/tokens
-3. Paste it in the app's Settings screen — the model downloads once
-   (~3 GB for the int4 E2B build) and runs offline afterwards.
+Stronger **Gemma** `.task` bundles are gated behind the Gemma license. To use
+one: accept the license on HuggingFace, create a free read token, paste it in
+Settings along with the model URL.
 
 ## Development
 

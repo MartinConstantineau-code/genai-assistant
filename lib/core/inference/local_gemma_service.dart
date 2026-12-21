@@ -8,15 +8,18 @@ import 'inference_service.dart';
 /// The model file (a `.task` or litert bundle) is downloaded once from
 /// HuggingFace — Gemma models there require accepting the license and a
 /// free HF token, entered in Settings. After that everything runs offline.
+/// Despite the name, this backend is model-agnostic: Gemma, Qwen, Phi and
+/// Llama `.task`/`.litertlm` bundles all run through the same plugin.
 class LocalGemmaService implements InferenceService {
   LocalGemmaService({
     required this.modelUrl,
     this.huggingFaceToken,
   });
 
-  /// Default: Gemma 3n E2B instruction-tuned, int4 — fits phones with 4GB+ RAM.
+  /// Default: Qwen2.5-1.5B-Instruct q8 — Apache-licensed, downloads
+  /// anonymously from litert-community (no HuggingFace token needed).
   static const defaultModelUrl =
-      'https://huggingface.co/google/gemma-3n-E2B-it-litert-preview/resolve/main/gemma-3n-e2b-it-int4.task';
+      'https://huggingface.co/litert-community/Qwen2.5-1.5B-Instruct/resolve/main/Qwen2.5-1.5B-Instruct_multi-prefill-seq_q8_ekv4096.task';
 
   final String modelUrl;
   final String? huggingFaceToken;
@@ -31,11 +34,12 @@ class LocalGemmaService implements InferenceService {
   Future<bool> isReady() async => _chat != null;
 
   @override
-  Future<void> initialize() async {
+  Future<void> initialize({void Function(int progress)? onProgress}) async {
     if (_chat != null) return;
-    await FlutterGemma.installModel(modelType: ModelType.gemmaIt)
-        .fromNetwork(modelUrl, token: huggingFaceToken)
-        .install();
+    var builder = FlutterGemma.installModel(modelType: ModelType.qwen)
+        .fromNetwork(modelUrl, token: huggingFaceToken);
+    if (onProgress != null) builder = builder.withProgress(onProgress);
+    await builder.install();
     _model = await FlutterGemma.getActiveModel(maxTokens: 2048);
     _chat = await _model!.createChat(
       temperature: 0.8,
