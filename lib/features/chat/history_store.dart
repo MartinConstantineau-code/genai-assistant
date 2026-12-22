@@ -69,6 +69,12 @@ class HistoryStore {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  Future<void> delete(String id) async {
+    final db = await _open();
+    if (db == null) return;
+    await db.delete(_table, where: 'id = ?', whereArgs: [id]);
+  }
+
   Future<void> clear() async {
     final db = await _open();
     if (db == null) return;

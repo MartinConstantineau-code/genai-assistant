@@ -45,7 +45,13 @@ class LocalGemmaService implements InferenceService {
     ).fromNetwork(modelUrl, token: huggingFaceToken);
     if (onProgress != null) builder = builder.withProgress(onProgress);
     await builder.install();
-    _model = await FlutterGemma.getActiveModel(maxTokens: 2048);
+    _model = await FlutterGemma.getActiveModel(
+      maxTokens: 2048,
+      // LiteRT-LM (.litertlm) weight offsets are only supported on GPU;
+      // .task models run fine on CPU but also benefit.
+      preferredBackend:
+          modelUrl.endsWith('.litertlm') ? PreferredBackend.gpu : null,
+    );
     _chat = await _model!.createChat(
       temperature: 0.8,
       topK: 40,

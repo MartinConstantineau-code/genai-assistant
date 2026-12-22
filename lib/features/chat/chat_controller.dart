@@ -54,7 +54,6 @@ class ChatController extends ChangeNotifier {
     );
     messages.add(pending);
     _persist(messages[messages.length - 2]);
-    _persist(pending);
     notifyListeners();
 
     if (!await _inference.isReady()) {
@@ -68,6 +67,7 @@ class ChatController extends ChangeNotifier {
       } catch (e) {
         error = 'Backend setup failed: $e';
         messages.removeWhere((m) => m.id == pending.id);
+        HistoryStore.instance.delete(pending.id);
         generating = false;
         downloadProgress = null;
         notifyListeners();

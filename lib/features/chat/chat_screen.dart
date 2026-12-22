@@ -96,7 +96,11 @@ class _ChatScreenState extends State<ChatScreen> {
                   ),
                 if (widget.controller.error != null)
                   MaterialBanner(
-                    content: Text(widget.controller.error!),
+                    content: Text(
+                      widget.controller.error!,
+                      maxLines: 6,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                     actions: [
                       TextButton(
                         onPressed: widget.controller.dismissError,
