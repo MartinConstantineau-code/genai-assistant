@@ -16,6 +16,24 @@ Local-first, cross-platform GenAI chat app. Android-first release target.
 with no progress UI yet; a 512px one-step image takes ~13s on a Galaxy S24
 CPU — minutes on weaker phones.
 
+## Google Drive backup setup (one-time, optional)
+
+Drive sync uses the hidden `appDataFolder` scope — backups never clutter
+your Drive. Google requires each app to be registered before sign-in
+works:
+
+1. Create a project at https://console.cloud.google.com and enable the
+   **Google Drive API**.
+2. Configure the OAuth consent screen (External, just your email as a
+   test user is enough while unpublished).
+3. Create an **Android OAuth client**: package `ca.dutiva.genai_assistant`
+   plus the SHA-1 of the upload keystore
+   (`keytool -list -v -keystore android/upload-keystore.jks`).
+4. In Nova: Settings → Google Drive backup → sign in.
+
+Without this registration, sign-in fails with a developer error — that
+is Google's gate, not a bug.
+
 ## Design rules
 
 - **On-device first** — Gemma runs on the phone via LiteRT

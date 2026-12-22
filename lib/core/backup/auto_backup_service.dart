@@ -19,20 +19,24 @@ class AutoBackupService {
   static const lastRunKey = 'nova_auto_backup_at';
   static const fileName = 'nova_backup.json';
 
+  static Future<Map<String, dynamic>> buildPayload() async {
+    final conversations = await HistoryStore.instance.exportAll();
+    final memories = await MemoryService.all();
+    return {
+      'app': 'Nova',
+      'exported_at': DateTime.now().toIso8601String(),
+      'memories': memories,
+      'conversations': conversations,
+    };
+  }
+
   /// Best-effort backup; never throws — a failed backup must not take
   /// the app down with it. Returns the file path on success.
   static Future<String?> backupNow() async {
     try {
       final prefs = await SharedPreferences.getInstance();
       if (!(prefs.getBool(enabledKey) ?? true)) return null;
-      final conversations = await HistoryStore.instance.exportAll();
-      final memories = await MemoryService.all();
-      final payload = {
-        'app': 'Nova',
-        'exported_at': DateTime.now().toIso8601String(),
-        'memories': memories,
-        'conversations': conversations,
-      };
+      final payload = await buildPayload();
       final dir = await backupDir();
       if (dir == null) return null;
       await dir.create(recursive: true);

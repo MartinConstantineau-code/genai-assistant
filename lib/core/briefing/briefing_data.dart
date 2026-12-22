@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:device_calendar/device_calendar.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -206,26 +207,51 @@ class BriefingData {
     return bits.join(', ');
   }
 
-  /// Open-Meteo, free and keyless. The city is geocoded once and cached;
-  /// the user types it in Settings — no GPS permission needed.
+  /// Open-Meteo, free and keyless. GPS first when location permission
+  /// is already granted (never prompts — a briefing must not surprise-
+  /// prompt), falling back to the typed city from Settings.
   static Future<String?> _weather() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final city = prefs.getString(cityKey)?.trim() ?? '';
-      if (city.isEmpty) return null;
-      double? lat = prefs.getDouble('${cityKey}_lat');
-      double? lon = prefs.getDouble('${cityKey}_lon');
+      double? lat;
+      double? lon;
+      String place = '';
+      try {
+        if (await Geolocator.isLocationServiceEnabled()) {
+          var perm = await Geolocator.checkPermission();
+          if (perm == LocationPermission.whileInUse ||
+              perm == LocationPermission.always) {
+            final pos = await Geolocator.getLastKnownPosition() ??
+                await Geolocator.getCurrentPosition(
+                  locationSettings: const LocationSettings(
+                    accuracy: LocationAccuracy.low,
+                    timeLimit: Duration(seconds: 4),
+                  ),
+                );
+            lat = pos.latitude;
+            lon = pos.longitude;
+            place = 'your location';
+          }
+        }
+      } catch (_) {}
       if (lat == null || lon == null) {
-        final geo = await http.get(Uri.parse(
-          'https://geocoding-api.open-meteo.com/v1/search'
-          '?name=${Uri.encodeComponent(city)}&count=1',
-        ));
-        final results = jsonDecode(geo.body)['results'];
-        if (results is! List || results.isEmpty) return null;
-        lat = (results.first['latitude'] as num).toDouble();
-        lon = (results.first['longitude'] as num).toDouble();
-        await prefs.setDouble('${cityKey}_lat', lat);
-        await prefs.setDouble('${cityKey}_lon', lon);
+        final city = prefs.getString(cityKey)?.trim() ?? '';
+        if (city.isEmpty) return null;
+        lat = prefs.getDouble('${cityKey}_lat');
+        lon = prefs.getDouble('${cityKey}_lon');
+        if (lat == null || lon == null) {
+          final geo = await http.get(Uri.parse(
+            'https://geocoding-api.open-meteo.com/v1/search'
+            '?name=${Uri.encodeComponent(city)}&count=1',
+          ));
+          final results = jsonDecode(geo.body)['results'];
+          if (results is! List || results.isEmpty) return null;
+          lat = (results.first['latitude'] as num).toDouble();
+          lon = (results.first['longitude'] as num).toDouble();
+          await prefs.setDouble('${cityKey}_lat', lat);
+          await prefs.setDouble('${cityKey}_lon', lon);
+        }
+        place = city;
       }
       final wx = await http.get(Uri.parse(
         'https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon'
@@ -239,7 +265,7 @@ class BriefingData {
       final code = cur['weathercode'] as int;
       final hi = (daily['temperature_2m_max'] as List).first as num;
       final lo = (daily['temperature_2m_min'] as List).first as num;
-      return '${_describe(code)} in $city, $temp°C now, '
+      return '${_describe(code)} in $place, $temp°C now, '
           'high ${hi.round()}° low ${lo.round()}°';
     } catch (_) {
       return null;

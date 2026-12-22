@@ -9,7 +9,11 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/backup/auto_backup_service.dart';
+import '../../core/backup/drive_backup_service.dart';
+import 'package:geolocator/geolocator.dart';
+
 import '../../core/briefing/briefing_data.dart';
+import '../../core/quickreplies/quick_replies.dart';
 import '../../core/notifications/reminder_service.dart';
 import '../../core/imagegen/image_gen_service.dart';
 import '../../core/memory/memory_service.dart';
@@ -183,6 +187,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 16),
           Text('Voice', style: Theme.of(context).textTheme.titleSmall),
           _WakeWordSwitch(),
+          const SizedBox(height: 8),
+          Text('Quick replies',
+              style: Theme.of(context).textTheme.titleSmall),
+          const _QuickRepliesEditor(),
+          const SizedBox(height: 8),
           ListTile(
             leading: const Icon(Icons.psychology_outlined),
             title: const Text('Nova\'s memory'),
@@ -238,9 +247,21 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: () => _importAll(context),
           ),
           const _AutoBackupTile(),
+          const _DriveBackupTile(),
         ],
       ),
     );
+  }
+
+  /// Shared restore logic for both file import and Drive restore.
+  static Future<String> importPayload(Map payload) async {
+    final convos = await HistoryStore.instance
+        .importAll(payload['conversations'] as List);
+    final memories = payload['memories'] is List
+        ? await MemoryService.mergeAll(payload['memories'] as List)
+        : 0;
+    return 'Imported $convos conversation${convos == 1 ? '' : 's'}'
+        '${memories > 0 ? ' and $memories memor${memories == 1 ? 'y' : 'ies'}' : ''}';
   }
 
   /// Full-fidelity JSON export: every conversation with all messages
@@ -500,6 +521,128 @@ class _AutoBackupTileState extends State<_AutoBackupTile> {
 }
 
 
+/// Google Drive cloud backup: sign in, back up now, restore. Hidden
+/// appDataFolder storage — doesn't clutter the user's Drive.
+class _DriveBackupTile extends StatefulWidget {
+  const _DriveBackupTile();
+
+  @override
+  State<_DriveBackupTile> createState() => _DriveBackupTileState();
+}
+
+class _DriveBackupTileState extends State<_DriveBackupTile> {
+  bool _signedIn = false;
+  bool _busy = false;
+  String _status = '';
+
+  @override
+  void initState() {
+    super.initState();
+    DriveBackupService.instance.isSignedIn.then((v) {
+      if (mounted) setState(() => _signedIn = v);
+    });
+    SharedPreferences.getInstance().then((prefs) {
+      final last = prefs.getInt(DriveBackupService.lastSyncKey) ?? 0;
+      if (mounted && last > 0) {
+        setState(() => _status =
+            'last sync ${DateTime.fromMillisecondsSinceEpoch(last)}'
+                .replaceAll(RegExp(r'\.\d{6}.*$'), ''));
+      }
+    });
+  }
+
+  void _snack(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        ListTile(
+          leading: const Icon(Icons.cloud_outlined),
+          title: const Text('Google Drive backup'),
+          subtitle: Text(
+            _signedIn
+                ? 'Signed in — backup to your Drive'
+                : 'Sign in to sync backups to your Drive',
+          ),
+          contentPadding: EdgeInsets.zero,
+          trailing: _busy
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : null,
+          onTap: _busy
+              ? null
+              : () async {
+                  setState(() => _busy = true);
+                  if (_signedIn) {
+                    await DriveBackupService.instance.signOut();
+                    if (mounted) setState(() => _signedIn = false);
+                    _snack('Signed out of Google Drive');
+                  } else {
+                    final err = await DriveBackupService.instance.signIn();
+                    if (err == null) {
+                      if (mounted) setState(() => _signedIn = true);
+                      _snack('Signed in — backing up now');
+                      final backupErr =
+                          await DriveBackupService.instance.backupNow();
+                      _snack(backupErr ?? 'Backup uploaded to Drive');
+                    } else {
+                      _snack(err);
+                    }
+                  }
+                  if (mounted) setState(() => _busy = false);
+                },
+        ),
+        if (_signedIn)
+          Row(
+            children: [
+              TextButton.icon(
+                icon: const Icon(Icons.cloud_upload_outlined, size: 18),
+                label: const Text('Back up now'),
+                onPressed: () async {
+                  setState(() => _busy = true);
+                  final err = await DriveBackupService.instance.backupNow();
+                  _snack(err ?? 'Backup uploaded to Drive');
+                  if (mounted) setState(() => _busy = false);
+                },
+              ),
+              TextButton.icon(
+                icon: const Icon(Icons.cloud_download_outlined, size: 18),
+                label: const Text('Restore'),
+                onPressed: () async {
+                  setState(() => _busy = true);
+                  final payload =
+                      await DriveBackupService.instance.download();
+                  if (payload == null) {
+                    _snack('No backup found in Drive');
+                  } else {
+                    _snack(await _SettingsScreenState.importPayload(payload));
+                  }
+                  if (mounted) setState(() => _busy = false);
+                },
+              ),
+            ],
+          ),
+        if (_status.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 16, bottom: 8),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(_status,
+                  style: Theme.of(context).textTheme.bodySmall),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 /// Daily briefing controls: enable/disable plus the wake-up time. The
 /// repeating notification is rescheduled on every change.
 class _BriefingSettings extends StatefulWidget {
@@ -565,6 +708,33 @@ class _BriefingSettingsState extends State<_BriefingSettings> {
           },
         ),
         if (_enabled) const _BriefingCityField(),
+        if (_enabled)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.my_location),
+              label: const Text('Use GPS for weather'),
+              onPressed: () async {
+                try {
+                  var perm = await Geolocator.checkPermission();
+                  if (perm == LocationPermission.denied) {
+                    perm = await Geolocator.requestPermission();
+                  }
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        perm == LocationPermission.whileInUse ||
+                                perm == LocationPermission.always
+                            ? 'GPS enabled — weather follows your location'
+                            : 'Location permission not granted — using typed city',
+                      ),
+                    ),
+                  );
+                } catch (_) {}
+              },
+            ),
+          ),
         if (_enabled) const _BriefingSections(),
         if (_enabled) const _EventAlertsTile(),
         if (_enabled)
@@ -590,6 +760,88 @@ class _BriefingSettingsState extends State<_BriefingSettings> {
           ),
       ],
     );
+  }
+}
+
+/// Editor for the one-tap quick-reply templates above the composer.
+class _QuickRepliesEditor extends StatefulWidget {
+  const _QuickRepliesEditor();
+
+  @override
+  State<_QuickRepliesEditor> createState() => _QuickRepliesEditorState();
+}
+
+class _QuickRepliesEditorState extends State<_QuickRepliesEditor> {
+  List<String> _items = [];
+  final _addController = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    QuickReplies.all().then((items) {
+      if (mounted) setState(() => _items = items);
+    });
+  }
+
+  @override
+  void dispose() {
+    _addController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _persist() => QuickReplies.save(_items);
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        for (var i = 0; i < _items.length; i++)
+          Row(
+            children: [
+              Expanded(
+                child: Text(_items[i],
+                    style: const TextStyle(fontSize: 13),
+                    overflow: TextOverflow.ellipsis),
+              ),
+              IconButton(
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: () {
+                  setState(() => _items.removeAt(i));
+                  _persist();
+                },
+              ),
+            ],
+          ),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _addController,
+                decoration: const InputDecoration(
+                  hintText: 'Add a one-tap prompt…',
+                  isDense: true,
+                ),
+                onSubmitted: (_) => _add(),
+              ),
+            ),
+            IconButton(
+              icon: const Icon(Icons.add),
+              onPressed: _add,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  void _add() {
+    final text = _addController.text.trim();
+    if (text.isEmpty) return;
+    setState(() {
+      _items.add(text);
+      _addController.clear();
+    });
+    _persist();
   }
 }
 

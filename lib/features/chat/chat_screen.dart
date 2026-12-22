@@ -1,6 +1,9 @@
 import 'dart:io';
+
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../../core/imagegen/image_gen_service.dart';
+import '../../core/quickreplies/quick_replies.dart';
 
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -13,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../search/search_screen.dart';
+
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../models/message.dart';
@@ -82,263 +86,323 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  /// Conversation list shared by the narrow-screen drawer and the
+  /// wide-screen permanent side panel.
+  Widget _conversationPanel({required bool inDrawer}) {
+    return SafeArea(
+      child: AnimatedBuilder(
+        animation: widget.controller,
+        builder: (context, _) {
+          final convs = widget.controller.conversations;
+          return ListView(
+            children: [
+              const ListTile(
+                title: Text(
+                  'Conversations',
+                  style: TextStyle(fontWeight: FontWeight.bold),
+                ),
+              ),
+              const Divider(),
+              for (final c in convs)
+                ListTile(
+                  title: Text(
+                    c.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  selected: c.id == widget.controller.conversationId,
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline, size: 20),
+                    onPressed: () => widget.controller.deleteConversation(c.id),
+                  ),
+                  onTap: () {
+                    widget.controller.switchTo(c.id);
+                    if (inDrawer) Navigator.of(context).pop();
+                  },
+                ),
+              const Divider(),
+              ListTile(
+                leading: const Icon(Icons.description_outlined),
+                title: const Text('Documents'),
+                onTap: () {
+                  if (inDrawer) Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const DocumentsScreen(),
+                    ),
+                  );
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: AnimatedBuilder(
-          animation: widget.controller,
-          builder: (context, _) =>
-              Text(widget.controller.conversationTitle),
-        ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.search),
-            tooltip: 'Search conversations',
-            onPressed: () async {
-              final id = await Navigator.of(context).push<String>(
-                MaterialPageRoute<String>(
-                  builder: (_) => const SearchScreen(),
-                ),
-              );
-              if (id != null && id.isNotEmpty) {
-                await widget.controller.switchTo(id);
-              }
-            },
-          ),
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert),
-            onSelected: (v) {
-              if (v == 'export') {
-                SharePlus.instance.share(
-                  ShareParams(
-                    text: widget.controller.transcript(),
-                    subject: widget.controller.conversationTitle,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Tablets/foldables: permanent two-pane layout — conversation
+        // list always visible, chat content width-capped for readable
+        // line lengths. Phones keep the classic drawer.
+        final wide = constraints.maxWidth >= 700;
+        return Scaffold(
+          appBar: AppBar(
+            automaticallyImplyLeading: !wide,
+            title: AnimatedBuilder(
+              animation: widget.controller,
+              builder: (context, _) =>
+                  Text(widget.controller.conversationTitle),
+            ),
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.search),
+                tooltip: 'Search conversations',
+                onPressed: () async {
+                  final id = await Navigator.of(context).push<String>(
+                    MaterialPageRoute<String>(
+                      builder: (_) => const SearchScreen(),
+                    ),
+                  );
+                  if (id != null && id.isNotEmpty) {
+                    await widget.controller.switchTo(id);
+                  }
+                },
+              ),
+              PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert),
+                onSelected: (v) {
+                  if (v == 'export') {
+                    SharePlus.instance.share(
+                      ShareParams(
+                        text: widget.controller.transcript(),
+                        subject: widget.controller.conversationTitle,
+                      ),
+                    );
+                  } else if (v == 'copy') {
+                    Clipboard.setData(
+                      ClipboardData(text: widget.controller.transcript()),
+                    );
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Conversation copied')),
+                    );
+                  }
+                },
+                itemBuilder: (context) => const [
+                  PopupMenuItem(
+                    value: 'export',
+                    child: Text('Share as markdown'),
                   ),
-                );
-              } else if (v == 'copy') {
-                Clipboard.setData(
-                  ClipboardData(text: widget.controller.transcript()),
-                );
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Conversation copied')),
-                );
-              }
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem(value: 'export', child: Text('Share as markdown')),
-              PopupMenuItem(value: 'copy', child: Text('Copy transcript')),
+                  PopupMenuItem(value: 'copy', child: Text('Copy transcript')),
+                ],
+              ),
+              IconButton(
+                icon: Icon(
+                  widget.speakReplies ? Icons.volume_up : Icons.volume_off,
+                ),
+                tooltip: widget.speakReplies ? 'Mute replies' : 'Speak replies',
+                onPressed: () =>
+                    widget.onToggleSpeak?.call(!widget.speakReplies),
+              ),
+              if (widget.onOpenSettings != null)
+                IconButton(
+                  icon: const Icon(Icons.settings_outlined),
+                  tooltip: 'Settings',
+                  onPressed: () => widget.onOpenSettings?.call(context),
+                ),
+              IconButton(
+                icon: const Icon(Icons.edit_outlined),
+                tooltip: 'New conversation',
+                onPressed: widget.controller.newConversation,
+              ),
             ],
           ),
-          IconButton(
-            icon: Icon(
-              widget.speakReplies ? Icons.volume_up : Icons.volume_off,
-            ),
-            tooltip: widget.speakReplies ? 'Mute replies' : 'Speak replies',
-            onPressed: () => widget.onToggleSpeak?.call(!widget.speakReplies),
-          ),
-          if (widget.onOpenSettings != null)
-            IconButton(
-              icon: const Icon(Icons.settings_outlined),
-              tooltip: 'Settings',
-              onPressed: () => widget.onOpenSettings?.call(context),
-            ),
-          IconButton(
-            icon: const Icon(Icons.edit_outlined),
-            tooltip: 'New conversation',
-            onPressed: widget.controller.newConversation,
-          ),
-        ],
-      ),
-      drawer: Drawer(
-        child: SafeArea(
-          child: AnimatedBuilder(
-            animation: widget.controller,
-            builder: (context, _) {
-              final convs = widget.controller.conversations;
-              return ListView(
-                children: [
-                  const ListTile(
-                    title: Text(
-                      'Conversations',
-                      style: TextStyle(fontWeight: FontWeight.bold),
-                    ),
-                  ),
-                  const Divider(),
-                  for (final c in convs)
-                    ListTile(
-                      title: Text(
-                        c.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      selected: c.id == widget.controller.conversationId,
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline, size: 20),
-                        onPressed: () =>
-                            widget.controller.deleteConversation(c.id),
-                      ),
-                      onTap: () {
-                        widget.controller.switchTo(c.id);
-                        Navigator.of(context).pop();
-                      },
-                    ),
-                  const Divider(),
-                  ListTile(
-                    leading: const Icon(Icons.description_outlined),
-                    title: const Text('Documents'),
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) => const DocumentsScreen(),
-                        ),
-                      );
-                    },
-                  ),
-                ],
-              );
-            },
-          ),
-        ),
-      ),
-      body: SafeArea(
-        child: AnimatedBuilder(
-          animation: widget.controller,
-          builder: (context, _) {
-            return Column(
-              children: [
-                if (widget.controller.downloadProgress != null)
-                  Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Downloading on-device model — ${widget.controller.downloadProgress}% (first use only)',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                        const SizedBox(height: 6),
-                        LinearProgressIndicator(
-                          value: widget.controller.downloadProgress! / 100,
-                        ),
-                      ],
-                    ),
-                  ),
-                ValueListenableBuilder<int?>(
-                  valueListenable: ImageGenService.installProgress,
-                  builder: (context, progress, _) =>
-                      progress == null
-                          ? const SizedBox.shrink()
-                          : Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
+          drawer: wide
+              ? null
+              : Drawer(child: _conversationPanel(inDrawer: true)),
+          body: Row(
+            children: [
+              if (wide) ...[
+                SizedBox(
+                  width: 300,
+                  child: _conversationPanel(inDrawer: false),
+                ),
+                const VerticalDivider(width: 1),
+              ],
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 840),
+                    child: SafeArea(
+                      child: AnimatedBuilder(
+                        animation: widget.controller,
+                        builder: (context, _) {
+                          return Column(
+                            children: [
+                              if (widget.controller.downloadProgress != null)
+                                Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Expanded(
-                                        child: Text(
-                                          'Downloading image model — $progress% (first use only)',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall,
-                                        ),
+                                      Text(
+                                        'Downloading on-device model — ${widget.controller.downloadProgress}% (first use only)',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
                                       ),
-                                      TextButton(
-                                        onPressed: ImageGenService.cancel,
-                                        child: const Text('Cancel'),
+                                      const SizedBox(height: 6),
+                                      LinearProgressIndicator(
+                                        value:
+                                            widget
+                                                .controller
+                                                .downloadProgress! /
+                                            100,
                                       ),
                                     ],
                                   ),
-                                  LinearProgressIndicator(
-                                    value: progress / 100,
-                                  ),
-                                ],
-                              ),
-                            ),
-                ),
-                ValueListenableBuilder<bool>(
-                  valueListenable: ImageGenService.busy,
-                  builder: (context, busy, _) => !busy
-                      ? const SizedBox.shrink()
-                      : Padding(
-                          padding: const EdgeInsets.all(12),
-                          child: Row(
-                            children: [
-                              const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
                                 ),
+                              ValueListenableBuilder<int?>(
+                                valueListenable:
+                                    ImageGenService.installProgress,
+                                builder: (context, progress, _) =>
+                                    progress == null
+                                    ? const SizedBox.shrink()
+                                    : Padding(
+                                        padding: const EdgeInsets.all(12),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    'Downloading image model — $progress% (first use only)',
+                                                    style: Theme.of(context)
+                                                        .textTheme
+                                                        .bodySmall,
+                                                  ),
+                                                ),
+                                                TextButton(
+                                                  onPressed:
+                                                      ImageGenService.cancel,
+                                                  child: const Text('Cancel'),
+                                                ),
+                                              ],
+                                            ),
+                                            LinearProgressIndicator(
+                                              value: progress / 100,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                               ),
-                              const SizedBox(width: 10),
-                              const Expanded(
-                                child: Text('Generating image…'),
+                              ValueListenableBuilder<bool>(
+                                valueListenable: ImageGenService.busy,
+                                builder: (context, busy, _) => !busy
+                                    ? const SizedBox.shrink()
+                                    : Padding(
+                                        padding: const EdgeInsets.all(12),
+                                        child: Row(
+                                          children: [
+                                            const SizedBox(
+                                              width: 16,
+                                              height: 16,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 10),
+                                            const Expanded(
+                                              child: Text('Generating image…'),
+                                            ),
+                                            TextButton(
+                                              onPressed: ImageGenService.cancel,
+                                              child: const Text('Cancel'),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
                               ),
-                              TextButton(
-                                onPressed: ImageGenService.cancel,
-                                child: const Text('Cancel'),
+                              if (widget.controller.error != null)
+                                MaterialBanner(
+                                  content: Text(
+                                    widget.controller.error!,
+                                    maxLines: 6,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: widget.controller.dismissError,
+                                      child: const Text('Dismiss'),
+                                    ),
+                                  ],
+                                ),
+                              Expanded(
+                                child: widget.controller.messages.isEmpty
+                                    ? const Center(
+                                        child: Text(
+                                          'Ask anything — runs on-device.',
+                                        ),
+                                      )
+                                    : ListView.builder(
+                                        controller: _scroll,
+                                        padding: const EdgeInsets.all(12),
+                                        itemCount:
+                                            widget.controller.messages.length,
+                                        itemBuilder: (context, i) =>
+                                            _MessageBubble(
+                                              widget.controller.messages[i],
+                                              controller: widget.controller,
+                                              isLastAssistant:
+                                                  i ==
+                                                      widget
+                                                              .controller
+                                                              .messages
+                                                              .length -
+                                                          1 &&
+                                                  widget
+                                                          .controller
+                                                          .messages[i]
+                                                          .role ==
+                                                      MessageRole.assistant,
+                                              onEdit: (text) {
+                                                _input.text = text;
+                                                _input.selection =
+                                                    TextSelection.collapsed(
+                                                      offset: text.length,
+                                                    );
+                                              },
+                                            ),
+                                      ),
+                              ),
+                              _Composer(
+                                controller: _input,
+                                chatController: widget.controller,
+                                enabled: !widget.controller.generating,
+                                speakReplies: widget.speakReplies,
+                                onSend: _send,
+                                pendingImage: _pendingImage,
+                                onPickImage: _pickImage,
+                                onClearImage: () =>
+                                    setState(() => _pendingImage = null),
                               ),
                             ],
-                          ),
-                        ),
-                ),
-                if (widget.controller.error != null)
-                  MaterialBanner(
-                    content: Text(
-                      widget.controller.error!,
-                      maxLines: 6,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: widget.controller.dismissError,
-                        child: const Text('Dismiss'),
+                          );
+                        },
                       ),
-                    ],
+                    ),
                   ),
-                Expanded(
-                  child: widget.controller.messages.isEmpty
-                      ? const Center(
-                          child: Text('Ask anything — runs on-device.'),
-                        )
-                      : ListView.builder(
-                          controller: _scroll,
-                          padding: const EdgeInsets.all(12),
-                          itemCount: widget.controller.messages.length,
-                          itemBuilder: (context, i) => _MessageBubble(
-                            widget.controller.messages[i],
-                            controller: widget.controller,
-                            isLastAssistant: i ==
-                                    widget.controller.messages.length - 1 &&
-                                widget.controller.messages[i].role ==
-                                    MessageRole.assistant,
-                            onEdit: (text) {
-                              _input.text = text;
-                              _input.selection = TextSelection.collapsed(
-                                offset: text.length,
-                              );
-                            },
-                          ),
-                        ),
                 ),
-                _Composer(
-                  controller: _input,
-                  chatController: widget.controller,
-                  enabled: !widget.controller.generating,
-                  speakReplies: widget.speakReplies,
-                  onSend: _send,
-                  pendingImage: _pendingImage,
-                  onPickImage: _pickImage,
-                  onClearImage: () => setState(() => _pendingImage = null),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -445,7 +509,7 @@ class _MessageBubble extends StatelessWidget {
           if (!isUser && !message.isStreaming && message.text.isNotEmpty)
             MarkdownBody(
               data: message.text,
-                styleSheet: MarkdownStyleSheet(
+              styleSheet: MarkdownStyleSheet(
                 code: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 13,
@@ -526,6 +590,7 @@ class _ComposerState extends State<_Composer> {
   bool _listening = false;
   bool _speechAvailable = false;
   bool _wakeWordRequired = false;
+  List<String> _quickReplies = [];
 
   static const wakeWordPrefKey = 'voice_wake_word';
 
@@ -542,6 +607,10 @@ class _ComposerState extends State<_Composer> {
       setState(
         () => _wakeWordRequired = prefs.getBool(wakeWordPrefKey) ?? false,
       );
+    });
+    QuickReplies.all().then((items) {
+      if (!mounted) return;
+      setState(() => _quickReplies = items);
     });
   }
 
@@ -601,7 +670,8 @@ class _ComposerState extends State<_Composer> {
             // utterances addressed to Nova become messages; everything
             // else is ignored and the mic stays open.
             final lower = words.toLowerCase();
-            final addressed = RegExp(r'^(hey|ok|okay)?\s*nova\b').firstMatch(lower);
+            final addressed = RegExp(r'^(hey|ok|okay)?\s*nova\b')
+                .firstMatch(lower);
             if (addressed == null) words = '';
             if (addressed != null) {
               words = words.substring(addressed.end).trim();
@@ -668,16 +738,16 @@ class _ComposerState extends State<_Composer> {
                           _listening
                               ? Icons.mic
                               : _awaitingReply
-                                  ? Icons.volume_up
-                                  : Icons.more_horiz,
+                              ? Icons.volume_up
+                              : Icons.more_horiz,
                           size: 18,
                         ),
                         label: Text(
                           _listening
                               ? 'Listening…'
                               : _awaitingReply
-                                  ? 'Nova is speaking — tap to interrupt'
-                                  : 'Voice mode on',
+                              ? 'Nova is speaking — tap to interrupt'
+                              : 'Voice mode on',
                         ),
                       ),
                     ),
@@ -718,6 +788,31 @@ class _ComposerState extends State<_Composer> {
                 ),
               ),
             ),
+          if (_quickReplies.isNotEmpty && widget.enabled)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  children: [
+                    for (final q in _quickReplies)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ActionChip(
+                          label: Text(
+                            q.length > 28 ? '${q.substring(0, 28)}…' : q,
+                          ),
+                          onPressed: () {
+                            widget.controller.text = q;
+                            widget.onSend();
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           Row(
             children: [
               IconButton(
@@ -748,8 +843,8 @@ class _ComposerState extends State<_Composer> {
                 ),
                 color: _voiceMode
                     ? (_listening
-                        ? Theme.of(context).colorScheme.error
-                        : Theme.of(context).colorScheme.primary)
+                          ? Theme.of(context).colorScheme.error
+                          : Theme.of(context).colorScheme.primary)
                     : null,
                 tooltip: _voiceMode
                     ? 'Stop voice conversation'
