@@ -7,6 +7,13 @@ import 'package:timezone/timezone.dart' as tz;
 import '../briefing/briefing_data.dart';
 import '../tts/tts_service.dart';
 
+/// Background entry point for reminder action taps (snooze/complete) —
+/// runs in a separate isolate when the app isn't in the foreground.
+@pragma('vm:entry-point')
+void notificationActionBackground(NotificationResponse response) {
+  ReminderService.instance.handleAction(response);
+}
+
 /// Schedules local reminder notifications. Initialized lazily on first use —
 /// no startup cost, no permission prompt until the user actually asks for a
 /// reminder. Uses inexact scheduling so no special alarm permission is
@@ -29,7 +36,14 @@ class ReminderService {
     );
     final ok = await _plugin.initialize(
       settings: settings,
-      onDidReceiveNotificationResponse: _responseController.add,
+      onDidReceiveNotificationResponse: (r) {
+        if (r.actionId != null && r.actionId!.isNotEmpty) {
+          handleAction(r);
+        } else {
+          _responseController.add(r);
+        }
+      },
+      onDidReceiveBackgroundNotificationResponse: notificationActionBackground,
     );
     if (ok == false) return false;
     _initialized = true;
@@ -73,6 +87,7 @@ class ReminderService {
       title: 'Nova reminder',
       body: text,
       scheduledDate: when,
+      payload: 'reminder|$text',
       notificationDetails: const NotificationDetails(
         android: AndroidNotificationDetails(
           'nova_reminders',
@@ -80,6 +95,10 @@ class ReminderService {
           channelDescription: 'Reminders you asked Nova to schedule',
           importance: Importance.high,
           priority: Priority.high,
+          actions: [
+            AndroidNotificationAction('snooze', 'Snooze 10 min'),
+            AndroidNotificationAction('done', 'Complete'),
+          ],
         ),
       ),
       androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -96,6 +115,47 @@ class ReminderService {
       'text': text,
       'fires_at': when.toLocal().toIso8601String(),
     };
+  }
+
+  /// Snooze/complete taps on a reminder notification. Idempotent — both
+  /// the foreground and background isolate may see the same tap.
+  Future<void> handleAction(NotificationResponse response) async {
+    final payload = response.payload ?? '';
+    if (!payload.startsWith('reminder|')) return;
+    final text = payload.substring('reminder|'.length);
+    if (text.isEmpty) return;
+    await _initCore();
+    if (response.id != null) await _plugin.cancel(id: response.id!);
+    if (response.actionId == 'snooze') {
+      final when = tz.TZDateTime.from(
+        DateTime.now().add(const Duration(minutes: 10)),
+        tz.local,
+      );
+      await _plugin.zonedSchedule(
+        id: _nextId++,
+        title: 'Nova reminder',
+        body: text,
+        scheduledDate: when,
+        payload: payload,
+        notificationDetails: const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'nova_reminders',
+            'Reminders',
+            channelDescription: 'Reminders you asked Nova to schedule',
+            importance: Importance.high,
+            priority: Priority.high,
+            actions: [
+              AndroidNotificationAction('snooze', 'Snooze 10 min'),
+              AndroidNotificationAction('done', 'Complete'),
+            ],
+          ),
+        ),
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      );
+      await BriefingData.trackReminder(text, when.toLocal());
+    } else if (response.actionId == 'done') {
+      await BriefingData.untrackReminder(text);
+    }
   }
 
   /// Daily repeating notification at [hour]:[minute] whose tap makes Nova
@@ -132,6 +192,52 @@ class ReminderService {
   Future<void> cancelBriefing() async {
     if (!await initialize()) return;
     await _plugin.cancel(id: _briefingId);
+  }
+
+  /// Smart suggestions: for each of today's calendar events that hasn't
+  /// started yet, a "leaving soon?" heads-up notification 30 minutes
+  /// before. These are real OS alarms, so they fire even with Nova dead.
+  /// Re-armed on every startup — ids are a fixed range, fully replaced
+  /// each time, so stale alerts can't survive a changed calendar.
+  static const eventAlertBase = 5000;
+  static const _maxEventAlerts = 8;
+
+  Future<void> scheduleEventAlerts() async {
+    try {
+      if (!await _initCore()) return;
+      for (var i = 0; i < _maxEventAlerts; i++) {
+        await _plugin.cancel(id: eventAlertBase + i);
+      }
+      final events = await BriefingData.todayEventList(askPermission: false);
+      final now = DateTime.now();
+      var slot = 0;
+      for (final e in events) {
+        if (slot >= _maxEventAlerts) break;
+        final start = e.start;
+        if (start == null) continue;
+        final alertAt = start.subtract(const Duration(minutes: 30));
+        if (alertAt.isBefore(now)) continue;
+        final hh = start.hour.toString().padLeft(2, '0');
+        final mm = start.minute.toString().padLeft(2, '0');
+        await _plugin.zonedSchedule(
+          id: eventAlertBase + slot++,
+          title: 'Leaving soon?',
+          body: '${e.title} starts at $hh:$mm',
+          scheduledDate: tz.TZDateTime.from(alertAt, tz.local),
+          payload: 'nova_event',
+          notificationDetails: const NotificationDetails(
+            android: AndroidNotificationDetails(
+              'nova_events',
+              'Event heads-up',
+              channelDescription: 'Proactive heads-up before calendar events',
+              importance: Importance.high,
+              priority: Priority.high,
+            ),
+          ),
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+        );
+      }
+    } catch (_) {}
   }
 
   /// Cold-start payload when a notification tap launched the app.

@@ -565,6 +565,8 @@ class _BriefingSettingsState extends State<_BriefingSettings> {
           },
         ),
         if (_enabled) const _BriefingCityField(),
+        if (_enabled) const _BriefingSections(),
+        if (_enabled) const _EventAlertsTile(),
         if (_enabled)
           Align(
             alignment: Alignment.centerLeft,
@@ -587,6 +589,107 @@ class _BriefingSettingsState extends State<_BriefingSettings> {
             ),
           ),
       ],
+    );
+  }
+}
+
+/// Compose-your-briefing checkboxes — which fact sections get gathered.
+class _BriefingSections extends StatefulWidget {
+  const _BriefingSections();
+
+  @override
+  State<_BriefingSections> createState() => _BriefingSectionsState();
+}
+
+class _BriefingSectionsState extends State<_BriefingSections> {
+  static const _labels = {
+    'weather': 'Weather',
+    'calendar': 'Calendar events',
+    'reminders': 'Pending reminders',
+    'news': 'News headlines',
+    'markets': 'Markets (crypto + S&P)',
+  };
+
+  final _values = <String, bool>{};
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(() {
+        for (final e in BriefingData.sectionKeys.entries) {
+          _values[e.key] = prefs.getBool(e.value) ?? true;
+        }
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_values.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(left: 8),
+      child: Wrap(
+        spacing: 4,
+        children: [
+          for (final e in _labels.entries)
+            SizedBox(
+              width: 170,
+              child: CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: Text(e.value, style: const TextStyle(fontSize: 13)),
+                value: _values[e.key] ?? true,
+                onChanged: (v) async {
+                  setState(() => _values[e.key] = v ?? true);
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setBool(
+                      BriefingData.sectionKeys[e.key]!, v ?? true);
+                },
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Proactive "leaving soon?" heads-up before calendar events.
+class _EventAlertsTile extends StatefulWidget {
+  const _EventAlertsTile();
+
+  @override
+  State<_EventAlertsTile> createState() => _EventAlertsTileState();
+}
+
+class _EventAlertsTileState extends State<_EventAlertsTile> {
+  bool _on = true;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(() => _on = prefs.getBool('nova_event_alerts') ?? true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      secondary: const Icon(Icons.directions_walk_outlined),
+      title: const Text('Event heads-up'),
+      subtitle: const Text('"Leaving soon?" 30 min before calendar events'),
+      contentPadding: EdgeInsets.zero,
+      value: _on,
+      onChanged: (v) async {
+        setState(() => _on = v);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('nova_event_alerts', v);
+        if (v) await ReminderService.instance.scheduleEventAlerts();
+      },
     );
   }
 }

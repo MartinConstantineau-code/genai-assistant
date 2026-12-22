@@ -79,10 +79,11 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
           : '\n\nFacts for today:\n$facts\nUse them naturally — do not '
               'invent weather or events beyond these facts.';
       return 'It is morning. Give the user their morning briefing: '
-          'greet them, say the date and day of the week, cover the weather, '
-          'calendar events and pending reminders if any are listed, weave in '
-          'anything you remember about them, and close with one sentence of '
-          'encouragement. Under 120 words, spoken style, no markdown.'
+          'greet them, say the date and day of the week, then cover each '
+          'section that appears in the facts — weather, calendar events, '
+          'pending reminders, headlines, markets — weaving in anything you '
+          'remember about them, and close with one sentence of '
+          'encouragement. Under 150 words, spoken style, no markdown.'
           '$factsBlock';
     }
 
@@ -104,6 +105,9 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
           prefs.getInt('nova_briefing_hour') ?? 8,
           prefs.getInt('nova_briefing_minute') ?? 0,
         );
+      }
+      if (prefs.getBool('nova_event_alerts') ?? true) {
+        ReminderService.instance.scheduleEventAlerts();
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {

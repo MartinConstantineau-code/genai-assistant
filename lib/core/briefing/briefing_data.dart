@@ -22,6 +22,20 @@ class BriefingData {
     'August', 'September', 'October', 'November', 'December',
   ];
 
+  /// Briefing section toggles — the user composes their briefing in
+  /// Settings; everything defaults on.
+  static const sectionKeys = {
+    'weather': 'nova_bsec_weather',
+    'calendar': 'nova_bsec_calendar',
+    'reminders': 'nova_bsec_reminders',
+    'news': 'nova_bsec_news',
+    'markets': 'nova_bsec_markets',
+  };
+
+  static Future<bool> _sectionOn(SharedPreferences prefs, String key) async {
+    return prefs.getBool(sectionKeys[key]!) ?? true;
+  }
+
   static Future<String> collect() async {
     final parts = <String>[];
     // The model cannot know today's date — state it as a fact or it
@@ -29,15 +43,30 @@ class BriefingData {
     final now = DateTime.now();
     parts.add('Today is ${_weekdays[now.weekday - 1]}, '
         '${_months[now.month - 1]} ${now.day}, ${now.year}.');
-    final weather = await _weather();
-    if (weather != null) parts.add('Weather: $weather.');
-    final events = await _todayEvents();
-    if (events.isNotEmpty) {
-      parts.add("Today's calendar events: ${events.join('; ')}.");
+    SharedPreferences? prefs;
+    try {
+      prefs = await SharedPreferences.getInstance();
+    } catch (_) {}
+    if (prefs != null && await _sectionOn(prefs, 'weather')) {
+      final weather = await _weather();
+      if (weather != null) parts.add('Weather: $weather.');
     }
-    final reminders = await pendingReminders();
-    if (reminders.isNotEmpty) {
-      parts.add('Pending reminders: ${reminders.join('; ')}.');
+    if (prefs != null && await _sectionOn(prefs, 'calendar')) {
+      final events = await todayEvents();      if (events.isNotEmpty) {
+        parts.add("Today's calendar events: ${events.join('; ')}.");
+      }
+    }
+    if (prefs != null && await _sectionOn(prefs, 'reminders')) {
+      final reminders = await pendingReminders();
+      if (reminders.isNotEmpty) {
+        parts.add('Pending reminders: ${reminders.join('; ')}.');
+      }
+    }
+    if (prefs != null && await _sectionOn(prefs, 'news')) {
+      final news = await _news();      if (news.isNotEmpty) parts.add('Top headlines: ${news.join('; ')}.');
+    }
+    if (prefs != null && await _sectionOn(prefs, 'markets')) {
+      final markets = await _markets();      if (markets != null) parts.add('Markets: $markets.');
     }
     return parts.join('\n');
   }
@@ -100,6 +129,83 @@ class BriefingData {
     } catch (_) {}
   }
 
+  /// Drop every pending entry whose text matches — used by the
+  /// "Complete" notification action.
+  static Future<void> untrackReminder(String text) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = await _readReminderEntries(prefs);
+      final keep = raw
+          .where((r) => r.split('|').skip(1).join('|') != text)
+          .toList();
+      if (keep.length != raw.length) {
+        await _writeReminderEntries(prefs, keep);
+      }
+    } catch (_) {}
+  }
+
+  /// Headlines from public RSS — CBC first (Canadian user), BBC as
+  /// fallback. Both are free, keyless, plain XML. Regex parsing is
+  /// deliberate: pulling in an XML library for three titles is not
+  /// worth the dependency weight.
+  static Future<List<String>> _news() async {
+    for (final url in [
+      'https://www.cbc.ca/cmlink/rss-topstories',
+      'https://feeds.bbci.co.uk/news/rss.xml',
+    ]) {
+      try {
+        final res = await http.get(Uri.parse(url));
+        final titles = RegExp(
+                r'<item>.*?<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>',
+                dotAll: true)
+            .allMatches(res.body)
+            .map((m) => m.group(1)?.trim() ?? '')
+            .where((t) => t.isNotEmpty)
+            .take(3)
+            .toList();
+        if (titles.isNotEmpty) return titles;
+      } catch (_) {}
+    }
+    return [];
+  }
+
+  /// Crypto from CoinGecko (keyless) plus the S&P 500 from Yahoo's
+  /// keyless chart endpoint. One compact line, fail-silent per leg.
+  static Future<String?> _markets() async {
+    final bits = <String>[];
+    try {
+      final res = await http.get(Uri.parse(
+        'https://api.coingecko.com/api/v3/simple/price'
+        '?ids=bitcoin,ethereum&vs_currencies=usd&include_24hr_change=true',
+      ));
+      final body = jsonDecode(res.body);
+      for (final (id, sym) in [('bitcoin', 'BTC'), ('ethereum', 'ETH')]) {
+        final row = body[id];
+        if (row is Map) {
+          final price = (row['usd'] as num).round();
+          final change = (row['usd_24h_change'] as num?)?.toStringAsFixed(1);
+          bits.add('$sym \$$price${change != null ? ' ($change%)' : ''}');
+        }
+      }
+    } catch (_) {}
+    try {
+      final res = await http.get(
+        Uri.parse(
+            'https://query1.finance.yahoo.com/v8/finance/chart/%5EGSPC?interval=1d&range=1d'),
+        headers: {'User-Agent': 'Mozilla/5.0'},
+      );
+      final meta = jsonDecode(res.body)['chart']['result'][0]['meta'];
+      final price = meta['regularMarketPrice'] as num?;
+      final prev = meta['chartPreviousClose'] as num?;
+      if (price != null && prev != null && prev > 0) {
+        final pct = ((price - prev) / prev * 100).toStringAsFixed(1);
+        bits.add('S&P 500 ${price.round()} ($pct%)');
+      }
+    } catch (_) {}
+    if (bits.isEmpty) return null;
+    return bits.join(', ');
+  }
+
   /// Open-Meteo, free and keyless. The city is geocoded once and cached;
   /// the user types it in Settings — no GPS permission needed.
   static Future<String?> _weather() async {
@@ -155,12 +261,14 @@ class BriefingData {
     return 'mixed conditions';
   }
 
-  static Future<List<String>> _todayEvents() async {
+  /// Today's events as structured (title, start) pairs. Public so the
+  /// smart-suggestions scheduler can reuse the same query.
+  static Future<List<({String title, DateTime? start})>> todayEventList({bool askPermission = true}) async {
     try {
       final plugin = DeviceCalendarPlugin();
       final perm = await plugin.hasPermissions();
       var granted = perm.isSuccess && (perm.data ?? false);
-      if (!granted) {
+      if (!granted && askPermission) {
         final req = await plugin.requestPermissions();
         granted = req.isSuccess && (req.data ?? false);
       }
@@ -169,7 +277,7 @@ class BriefingData {
       final now = DateTime.now();
       final start = DateTime(now.year, now.month, now.day);
       final end = start.add(const Duration(days: 1));
-      final events = <String>[];
+      final events = <({String title, DateTime? start})>[];
       for (final cal in calendars.data ?? []) {
         final result = await plugin.retrieveEvents(
           cal.id,
@@ -178,17 +286,25 @@ class BriefingData {
         for (final e in result.data ?? []) {
           final title = e.title;
           if (title == null || title.isEmpty) continue;
-          final t = e.start;
-          final time = t != null
-              ? '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}'
-              : 'all day';
-          events.add('$time $title');
+          events.add((title: title, start: e.start));
         }
       }
-      events.sort();
-      return events.take(6).toList();
+      return events;
     } catch (_) {
       return [];
     }
+  }
+
+  static Future<List<String>> todayEvents() async {
+    final list = await todayEventList();
+    final events = list.map((e) {
+      final t = e.start;
+      final time = t != null
+          ? '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}'
+          : 'all day';
+      return '$time ${e.title}';
+    }).toList();
+    events.sort();
+    return events.take(6).toList();
   }
 }
