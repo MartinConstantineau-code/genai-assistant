@@ -140,3 +140,22 @@ fully on-device. Foreground-only by design: a persistent background
 listener would need an always-on foreground service with its battery
 cost; voice mode itself still has the transcript-based wake-word filter
 for in-conversation use.
+
+## Desktop (Linux) — experimental
+
+`flutter build linux --release` produces a working desktop app — the
+tablet two-pane layout engages automatically at desktop window sizes.
+Enter sends messages. Packaging: see build artifacts — the release
+tarball ships an install.sh that registers a proper desktop entry.
+
+**Inference caveat**: the bundled llama.cpp libraries are upstream
+prebuilts requiring glibc 2.38+ (Ubuntu 23.10+, Fedora 39+). On older
+distros the UI runs but on-device inference cannot load — use a newer
+distro or rebuild llamadart from source. Model downloads, chat,
+settings, documents, memory and the rest of the app work everywhere.
+
+## Web — experimental
+
+`flutter build web` compiles and the UI renders in the browser.
+In-browser WASM inference is unverified — treat the web build as a
+preview surface, not a supported runtime yet.
