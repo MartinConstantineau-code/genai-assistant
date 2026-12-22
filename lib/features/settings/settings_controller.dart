@@ -14,11 +14,13 @@ class SettingsController extends ChangeNotifier {
   static const _kGeminiKey = 'gemini_api_key';
   static const _kHfToken = 'huggingface_token';
   static const _kModelUrl = 'model_url';
+  static const _kSpeak = 'speak_replies';
 
   BackendKind backend = BackendKind.onDevice;
   String geminiApiKey = '';
   String huggingFaceToken = '';
   String modelUrl = LocalGemmaService.defaultModelUrl;
+  bool speakReplies = true;
 
   static Future<SettingsController> load() async {
     final c = SettingsController._();
@@ -28,6 +30,7 @@ class SettingsController extends ChangeNotifier {
     c.geminiApiKey = prefs.getString(_kGeminiKey) ?? '';
     c.huggingFaceToken = prefs.getString(_kHfToken) ?? '';
     c.modelUrl = prefs.getString(_kModelUrl) ?? c.modelUrl;
+    c.speakReplies = prefs.getBool(_kSpeak) ?? true;
     return c;
   }
 
@@ -37,6 +40,7 @@ class SettingsController extends ChangeNotifier {
     await prefs.setString(_kGeminiKey, geminiApiKey);
     await prefs.setString(_kHfToken, huggingFaceToken);
     await prefs.setString(_kModelUrl, modelUrl);
+    await prefs.setBool(_kSpeak, speakReplies);
   }
 
   Future<void> update({
@@ -44,11 +48,13 @@ class SettingsController extends ChangeNotifier {
     String? geminiApiKey,
     String? huggingFaceToken,
     String? modelUrl,
+    bool? speakReplies,
   }) async {
     this.backend = backend ?? this.backend;
     this.geminiApiKey = geminiApiKey ?? this.geminiApiKey;
     this.huggingFaceToken = huggingFaceToken ?? this.huggingFaceToken;
     this.modelUrl = modelUrl ?? this.modelUrl;
+    this.speakReplies = speakReplies ?? this.speakReplies;
     await _save();
     notifyListeners();
   }

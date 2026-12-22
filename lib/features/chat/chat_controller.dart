@@ -29,6 +29,9 @@ class ChatController extends ChangeNotifier {
     HistoryStore.instance.upsert(m, messages.indexWhere((x) => x.id == m.id));
   }
 
+  /// Called once when an assistant reply finishes streaming.
+  void Function(String text)? onReplyComplete;
+
   Future<void> disposeService() => _inference.dispose();
 
   Future<void> send(String prompt, {String? imagePath}) async {
@@ -101,6 +104,9 @@ class ChatController extends ChangeNotifier {
       if (i >= 0) {
         messages[i] = messages[i].copyWith(isStreaming: false);
         _persist(messages[i]);
+        if (messages[i].text.isNotEmpty) {
+          onReplyComplete?.call(messages[i].text);
+        }
       }
       generating = false;
       notifyListeners();

@@ -49,8 +49,9 @@ class LocalGemmaService implements InferenceService {
       maxTokens: 2048,
       // LiteRT-LM (.litertlm) weight offsets are only supported on GPU;
       // .task models run fine on CPU but also benefit.
-      preferredBackend:
-          modelUrl.endsWith('.litertlm') ? PreferredBackend.gpu : null,
+      preferredBackend: modelUrl.endsWith('.litertlm')
+          ? PreferredBackend.gpu
+          : null,
     );
     _chat = await _model!.createChat(
       temperature: 0.8,

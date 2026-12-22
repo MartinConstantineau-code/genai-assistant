@@ -2,6 +2,9 @@ import 'dart:io';
 
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+
+import '../../core/tts/tts_service.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -9,10 +12,18 @@ import '../models/message.dart';
 import 'chat_controller.dart';
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, required this.controller, this.onOpenSettings});
+  const ChatScreen({
+    super.key,
+    required this.controller,
+    this.onOpenSettings,
+    this.speakReplies = true,
+    this.onToggleSpeak,
+  });
 
   final ChatController controller;
   final VoidCallback? onOpenSettings;
+  final bool speakReplies;
+  final ValueChanged<bool>? onToggleSpeak;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -50,7 +61,8 @@ class _ChatScreenState extends State<ChatScreen> {
       // Copy out of the picker cache (OS may clean it) so history keeps it.
       final dir = await getApplicationDocumentsDirectory();
       final images = Directory('${dir.path}/images')..createSync();
-      imagePath = '${images.path}/img_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      imagePath =
+          '${images.path}/img_${DateTime.now().millisecondsSinceEpoch}.jpg';
       await File(image.path).copy(imagePath);
     }
     widget.controller.send(text, imagePath: imagePath);
@@ -67,6 +79,13 @@ class _ChatScreenState extends State<ChatScreen> {
       appBar: AppBar(
         title: const Text('Assistant'),
         actions: [
+          IconButton(
+            icon: Icon(
+              widget.speakReplies ? Icons.volume_up : Icons.volume_off,
+            ),
+            tooltip: widget.speakReplies ? 'Mute replies' : 'Speak replies',
+            onPressed: () => widget.onToggleSpeak?.call(!widget.speakReplies),
+          ),
           if (widget.onOpenSettings != null)
             IconButton(
               icon: const Icon(Icons.settings_outlined),
@@ -156,41 +175,51 @@ class _MessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final isUser = message.role == MessageRole.user;
     final colors = Theme.of(context).colorScheme;
-    return Align(
-      alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.8,
-        ),
-        decoration: BoxDecoration(
-          color: isUser
-              ? colors.primaryContainer
-              : colors.surfaceContainerHighest,
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (message.imagePath != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.file(
-                    File(message.imagePath!),
-                    height: 160,
-                    fit: BoxFit.cover,
-                  ),
+    final bubble = Container(
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      constraints: BoxConstraints(
+        maxWidth: MediaQuery.of(context).size.width * 0.8,
+      ),
+      decoration: BoxDecoration(
+        color: isUser
+            ? colors.primaryContainer
+            : colors.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (message.imagePath != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Image.file(
+                  File(message.imagePath!),
+                  height: 160,
+                  fit: BoxFit.cover,
                 ),
               ),
-            Text(
-              message.isStreaming && message.text.isEmpty ? '…' : message.text,
             ),
-          ],
-        ),
+          Text(
+            message.isStreaming && message.text.isEmpty ? '…' : message.text,
+          ),
+        ],
+      ),
+    );
+    if (isUser || message.isStreaming || message.text.isEmpty) {
+      return Align(
+        alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
+        child: bubble,
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: GestureDetector(
+        onTap: () => TtsService.instance.speak(message.text),
+        child: bubble,
       ),
     );
   }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_screen.dart';
+import 'core/tts/tts_service.dart';
 import 'features/settings/settings_controller.dart';
 import 'features/settings/settings_screen.dart';
 
@@ -32,15 +33,24 @@ class _GenAiAppState extends State<GenAiApp> {
   @override
   void initState() {
     super.initState();
-    _chat = ChatController(widget.settings.buildService());
+    _chat = _buildChat();
     _chat.loadHistory();
     widget.settings.addListener(_onSettingsChanged);
   }
 
+  ChatController _buildChat() {
+    final c = ChatController(widget.settings.buildService());
+    c.onReplyComplete = (text) {
+      if (widget.settings.speakReplies) TtsService.instance.speak(text);
+    };
+    return c;
+  }
+
   void _onSettingsChanged() {
     _chat.disposeService();
+    if (!widget.settings.speakReplies) TtsService.instance.stop();
     setState(() {
-      _chat = ChatController(widget.settings.buildService())..loadHistory();
+      _chat = _buildChat()..loadHistory();
     });
   }
 
@@ -66,6 +76,8 @@ class _GenAiAppState extends State<GenAiApp> {
       ),
       home: ChatScreen(
         controller: _chat,
+        speakReplies: widget.settings.speakReplies,
+        onToggleSpeak: (v) => widget.settings.update(speakReplies: v),
         onOpenSettings: () {
           Navigator.of(context).push(
             MaterialPageRoute<void>(
