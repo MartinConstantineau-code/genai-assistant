@@ -16,6 +16,12 @@ Local-first, cross-platform GenAI chat app. Android-first release target.
 with no progress UI yet; a 512px one-step image takes ~13s on a Galaxy S24
 CPU — minutes on weaker phones.
 
+## Nova as your default assistant (optional)
+
+Nova can replace Google Assistant: Settings → Apps → Default apps →
+Digital assistant app → Nova. Long-pressing home (or the corner swipe)
+then opens Nova straight into voice listening.
+
 ## Google Drive backup setup (one-time, optional)
 
 Drive sync uses the hidden `appDataFolder` scope — backups never clutter

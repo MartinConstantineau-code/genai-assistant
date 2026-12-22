@@ -1,4 +1,5 @@
 import 'dart:io';
+
 import '../../core/imagegen/image_gen_service.dart';
 import '../../core/memory/memory_service.dart';
 
@@ -92,6 +93,26 @@ class ChatController extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_kActiveConversation, id);
     if (notify) notifyListeners();
+  }
+
+  Future<void> renameConversation(String id, String title) async {
+    if (title.trim().isEmpty) return;
+    await HistoryStore.instance.renameConversation(id, title.trim());
+    conversations = await HistoryStore.instance.loadConversations();
+    if (id == conversationId) conversationTitle = title.trim();
+    notifyListeners();
+  }
+
+  Future<void> setPinned(String id, bool pinned) async {
+    await HistoryStore.instance.setPinned(id, pinned);
+    conversations = await HistoryStore.instance.loadConversations();
+    notifyListeners();
+  }
+
+  Future<void> setFolder(String id, String? folder) async {
+    await HistoryStore.instance.setFolder(id, folder);
+    conversations = await HistoryStore.instance.loadConversations();
+    notifyListeners();
   }
 
   Future<void> deleteConversation(String id) async {
@@ -320,9 +341,7 @@ class ChatController extends ChangeNotifier {
     messages.removeRange(ui + 1, messages.length);
     error = null;
     notifyListeners();
-    await _inference.resetContext(
-      replay: List.unmodifiable(messages),
-    );
+    await _inference.resetContext(replay: List.unmodifiable(messages));
     await _generateFor(userMessage.text, userMessage.imagePath);
   }
 
@@ -339,9 +358,7 @@ class ChatController extends ChangeNotifier {
     messages.removeRange(i, messages.length);
     error = null;
     notifyListeners();
-    await _inference.resetContext(
-      replay: List.unmodifiable(messages),
-    );
+    await _inference.resetContext(replay: List.unmodifiable(messages));
     return text;
   }
 

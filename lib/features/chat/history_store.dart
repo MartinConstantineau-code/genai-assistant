@@ -23,7 +23,7 @@ class HistoryStore {
     try {
       return _db = await openDatabase(
         p.join(await getDatabasesPath(), 'chat_history.db'),
-        version: 4,
+        version: 5,
         onCreate: (db, _) async {
           await db.execute(
             'CREATE TABLE $_conversations('
@@ -70,8 +70,14 @@ class HistoryStore {
             await db.update(_messages, {'conversation_id': legacyId});
           }
           if (oldV < 4) {
+            await db.execute('ALTER TABLE $_messages ADD COLUMN sources TEXT');
+          }
+          if (oldV < 5) {
             await db.execute(
-              'ALTER TABLE $_messages ADD COLUMN sources TEXT',
+              'ALTER TABLE $_conversations ADD COLUMN pinned INTEGER DEFAULT 0',
+            );
+            await db.execute(
+              'ALTER TABLE $_conversations ADD COLUMN folder TEXT',
             );
           }
         },
@@ -85,7 +91,10 @@ class HistoryStore {
   Future<List<ConversationMeta>> loadConversations() async {
     final db = await _open();
     if (db == null) return [];
-    final rows = await db.query(_conversations, orderBy: 'updated_at DESC');
+    final rows = await db.query(
+      _conversations,
+      orderBy: 'pinned DESC, updated_at DESC',
+    );
     return [
       for (final r in rows)
         ConversationMeta(
@@ -94,6 +103,8 @@ class HistoryStore {
           updatedAt: DateTime.fromMillisecondsSinceEpoch(
             r['updated_at'] as int,
           ),
+          pinned: (r['pinned'] as int? ?? 0) == 1,
+          folder: r['folder'] as String?,
         ),
     ];
   }
@@ -116,6 +127,39 @@ class HistoryStore {
     await db.update(
       _conversations,
       {'updated_at': DateTime.now().millisecondsSinceEpoch},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> renameConversation(String id, String title) async {
+    final db = await _open();
+    if (db == null) return;
+    await db.update(
+      _conversations,
+      {'title': title},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> setPinned(String id, bool pinned) async {
+    final db = await _open();
+    if (db == null) return;
+    await db.update(
+      _conversations,
+      {'pinned': pinned ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  Future<void> setFolder(String id, String? folder) async {
+    final db = await _open();
+    if (db == null) return;
+    await db.update(
+      _conversations,
+      {'folder': folder},
       where: 'id = ?',
       whereArgs: [id],
     );
@@ -193,10 +237,9 @@ class HistoryStore {
       for (final r in rows)
         SearchHit(
           conversationId: (r['conversation_id'] ?? '').toString(),
-          conversationTitle:
-              (r['title'] ?? 'Conversation').toString().isEmpty
-                  ? 'Conversation'
-                  : (r['title'] ?? 'Conversation').toString(),
+          conversationTitle: (r['title'] ?? 'Conversation').toString().isEmpty
+              ? 'Conversation'
+              : (r['title'] ?? 'Conversation').toString(),
           snippet: (r['text'] ?? '').toString(),
           createdAt: DateTime.fromMillisecondsSinceEpoch(
             (r['created_at'] as num?)?.toInt() ?? 0,
@@ -219,10 +262,9 @@ class HistoryStore {
       final id = c['id']?.toString();
       if (id == null || id.isEmpty) continue;
       final existing = Sqflite.firstIntValue(
-        await db.rawQuery(
-          'SELECT COUNT(*) FROM $_conversations WHERE id = ?',
-          [id],
-        ),
+        await db.rawQuery('SELECT COUNT(*) FROM $_conversations WHERE id = ?', [
+          id,
+        ]),
       );
       if ((existing ?? 0) > 0) continue;
       imported++;
@@ -241,9 +283,7 @@ class HistoryStore {
           batch.insert(_messages, {
             'id': '${id}_imp${seq}_$now',
             'conversation_id': id,
-            'role': m['role']?.toString() == 'assistant'
-                ? 'assistant'
-                : 'user',
+            'role': m['role']?.toString() == 'assistant' ? 'assistant' : 'user',
             'text': m['text']?.toString() ?? '',
             'created_at':
                 (m['created_at'] as num?)?.toInt() ??
@@ -265,10 +305,7 @@ class HistoryStore {
   Future<List<Map<String, dynamic>>> exportAll() async {
     final db = await _open();
     if (db == null) return [];
-    final convos = await db.query(
-      _conversations,
-      orderBy: 'updated_at DESC',
-    );
+    final convos = await db.query(_conversations, orderBy: 'updated_at DESC');
     return [
       for (final c in convos)
         {
@@ -322,9 +359,13 @@ class ConversationMeta {
     required this.id,
     required this.title,
     required this.updatedAt,
+    this.pinned = false,
+    this.folder,
   });
 
   final String id;
   final String title;
   final DateTime updatedAt;
+  final bool pinned;
+  final String? folder;
 }

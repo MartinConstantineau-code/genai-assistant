@@ -23,7 +23,10 @@ class MainActivity : FlutterActivity() {
                     // Cold start: Dart asks once it is ready. Reading the
                     // activity intent here means no state to keep in sync.
                     "consumeVoiceAutostart" -> {
-                        val voice = intent?.getBooleanExtra("voice", false) == true
+                        // Widget taps carry the extra; assistant-gesture
+                        // launches arrive with the ASSIST action.
+                        val voice = intent?.getBooleanExtra("voice", false) == true ||
+                            intent?.action == Intent.ACTION_ASSIST
                         if (voice) intent?.removeExtra("voice")
                         result.success(voice)
                     }
@@ -37,7 +40,9 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra("voice", false)) {
+        if (intent.getBooleanExtra("voice", false) ||
+            intent.action == Intent.ACTION_ASSIST
+        ) {
             channel?.invokeMethod("voiceStart", null)
             intent.removeExtra("voice")
         }

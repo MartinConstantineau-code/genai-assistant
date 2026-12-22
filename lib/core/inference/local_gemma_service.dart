@@ -25,6 +25,19 @@ class LocalGemmaService implements InferenceService {
   final String modelUrl;
   final String? huggingFaceToken;
 
+  /// Tuned for small on-device models: short, imperative, no nuance they
+  /// can't hold. Every rule here exists because its failure mode was
+  /// observed in testing (invented weather, guessing math, asking the
+  /// user for personal details after a tool error).
+  static const _systemInstruction =
+      'You are Nova, a private assistant running on the user\'s device. '
+      'Answer briefly in plain sentences unless asked for detail. '
+      'When a tool can answer — time, math, reminders, battery, location, '
+      'navigation, search, images — call it; never guess values a tool '
+      'provides. Never invent facts, weather, news, prices or events. '
+      'Never ask for phone numbers, emails or passwords. '
+      'When a tool fails, say so in one short sentence and stop.';
+
   @override
   String get name => 'on-device';
 
@@ -78,12 +91,16 @@ class LocalGemmaService implements InferenceService {
       supportImage: vision,
     );
     _chat = await _model!.openChat(
-      temperature: 0.8,
+      // Lower than the 0.8 default: small models hallucinate tool results
+      // and drift off-task at high temperature. 0.4 keeps answers natural
+      // while making tool calls markedly more reliable.
+      temperature: 0.4,
       topK: 40,
       topP: 0.95,
       tokenBuffer: 256,
       supportImage: vision,
       tools: NovaTools.definitions,
+      systemInstruction: _systemInstruction,
     );
   }
 

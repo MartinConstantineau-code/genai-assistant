@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../media/media_screen.dart';
+import 'history_store.dart';
 import '../search/search_screen.dart';
 
 import 'package:speech_to_text/speech_to_text.dart';
@@ -88,6 +89,174 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
+  List<Widget> _groupedConversationTiles(
+    List<ConversationMeta> convs,
+    bool inDrawer,
+  ) {
+    Widget tile(ConversationMeta c) => ListTile(
+      dense: true,
+      leading: c.pinned ? const Icon(Icons.push_pin, size: 16) : null,
+      title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      selected: c.id == widget.controller.conversationId,
+      trailing: IconButton(
+        icon: const Icon(Icons.delete_outline, size: 20),
+        onPressed: () => widget.controller.deleteConversation(c.id),
+      ),
+      onTap: () {
+        widget.controller.switchTo(c.id);
+        if (inDrawer) Navigator.of(context).pop();
+      },
+      onLongPress: () => _conversationActions(context, c),
+    );
+
+    final tiles = <Widget>[];
+    final pinned = convs.where((c) => c.pinned).toList();
+    final unpinned = convs.where((c) => !c.pinned).toList();
+    final folders = <String>{};
+    for (final c in unpinned) {
+      if ((c.folder ?? '').isNotEmpty) folders.add(c.folder!);
+    }
+    final sortedFolders = folders.toList()..sort();
+    for (final c in pinned) {
+      tiles.add(tile(c));
+    }
+    for (final f in sortedFolders) {
+      tiles.add(
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 10, 16, 2),
+          child: Text(
+            f,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+          ),
+        ),
+      );
+      for (final c in unpinned.where((c) => c.folder == f)) {
+        tiles.add(tile(c));
+      }
+    }
+    for (final c in unpinned.where((c) => (c.folder ?? '').isEmpty)) {
+      tiles.add(tile(c));
+    }
+    return tiles;
+  }
+
+  void _conversationActions(BuildContext context, ConversationMeta c) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(
+                c.pinned ? Icons.push_pin_outlined : Icons.push_pin,
+              ),
+              title: Text(c.pinned ? 'Unpin' : 'Pin to top'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                widget.controller.setPinned(c.id, !c.pinned);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('Rename'),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                final controller = TextEditingController(text: c.title);
+                final name = await showDialog<String>(
+                  context: context,
+                  builder: (dialogContext) => AlertDialog(
+                    title: const Text('Rename conversation'),
+                    content: TextField(
+                      controller: controller,
+                      autofocus: true,
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                      ),
+                      onSubmitted: (v) => Navigator.pop(dialogContext, v),
+                    ),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        child: const Text('Cancel'),
+                      ),
+                      FilledButton(
+                        onPressed: () =>
+                            Navigator.pop(dialogContext, controller.text),
+                        child: const Text('Rename'),
+                      ),
+                    ],
+                  ),
+                );
+                if (name != null) {
+                  await widget.controller.renameConversation(c.id, name);
+                }
+                controller.dispose();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.folder_outlined),
+              title: Text(
+                (c.folder ?? '').isEmpty ? 'Move to folder' : 'Change folder',
+              ),
+              subtitle: (c.folder ?? '').isEmpty ? null : Text(c.folder!),
+              onTap: () async {
+                Navigator.pop(sheetContext);
+                await _pickFolder(c);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickFolder(ConversationMeta c) async {
+    final existing = <String>{};
+    for (final other in widget.controller.conversations) {
+      if ((other.folder ?? '').isNotEmpty) existing.add(other.folder!);
+    }
+    final names = existing.toList()..sort();
+    final customController = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: const Text('Move to folder'),
+        children: [
+          for (final f in names)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, f),
+              child: Text(f),
+            ),
+          if ((c.folder ?? '').isNotEmpty)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext, ''),
+              child: const Text('Remove from folder'),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 4),
+            child: TextField(
+              controller: customController,
+              decoration: const InputDecoration(
+                labelText: 'New folder',
+                border: OutlineInputBorder(),
+              ),
+              onSubmitted: (v) => Navigator.pop(dialogContext, v.trim()),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (result != null) {
+      await widget.controller.setFolder(c.id, result.isEmpty ? null : result);
+    }
+    customController.dispose();
+  }
+
   /// Conversation list shared by the narrow-screen drawer and the
   /// wide-screen permanent side panel.
   Widget _conversationPanel({required bool inDrawer}) {
@@ -105,23 +274,9 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
               const Divider(),
-              for (final c in convs)
-                ListTile(
-                  title: Text(
-                    c.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  selected: c.id == widget.controller.conversationId,
-                  trailing: IconButton(
-                    icon: const Icon(Icons.delete_outline, size: 20),
-                    onPressed: () => widget.controller.deleteConversation(c.id),
-                  ),
-                  onTap: () {
-                    widget.controller.switchTo(c.id);
-                    if (inDrawer) Navigator.of(context).pop();
-                  },
-                ),
+              // Ordering: pinned first, then folder groups (alphabetical),
+              // then unfiled — each sorted by recency from the store.
+              ..._groupedConversationTiles(convs, inDrawer),
               const Divider(),
               ListTile(
                 leading: const Icon(Icons.photo_library_outlined),
