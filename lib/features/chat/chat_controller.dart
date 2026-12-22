@@ -151,7 +151,11 @@ class ChatController extends ChangeNotifier {
   /// Run one assistant turn for [trimmed]: appends the streaming placeholder,
   /// initializes the backend if needed, streams tokens, persists the result.
   /// Shared by [send], [regenerate] and edit-resend.
-  Future<void> _generateFor(String trimmed, String? imagePath) async {
+  Future<void> _generateFor(
+    String trimmed,
+    String? imagePath, {
+    bool useRag = true,
+  }) async {
     generating = true;
     final pending = ChatMessage(
       id: '${conversationId}_a${_counter++}',
@@ -167,7 +171,7 @@ class ChatController extends ChangeNotifier {
     // The user-visible message stays clean; the model sees context + question.
     var effectivePrompt = trimmed;
     var sources = <String>[];
-    if (RagService.instance.isReady) {
+    if (useRag && RagService.instance.isReady) {
       final hits = await RagService.instance.retrieve(trimmed);
       if (hits.isNotEmpty) {
         sources = {
@@ -281,6 +285,17 @@ class ChatController extends ChangeNotifier {
       await prefs.setString('nova_last_reply', plain);
       await _widgetChannel.invokeMethod<void>('update');
     } catch (_) {}
+  }
+
+  /// Generate an assistant reply without a user bubble — for proactive
+  /// output like the morning briefing, where the prompt comes from Nova
+  /// itself rather than anything the user typed.
+  Future<void> generateSystem(String prompt) async {
+    if (generating) return;
+    // No retrieval: grounding a proactive briefing in whatever random
+    // documents happen to match produces nonsense. Memory still applies —
+    // personalization is the point of the briefing.
+    await _generateFor(prompt, null, useRag: false);
   }
 
   /// Remove the last assistant answer and generate a fresh one for the

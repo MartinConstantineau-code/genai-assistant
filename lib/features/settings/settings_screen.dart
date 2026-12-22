@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/backup/auto_backup_service.dart';
+import '../../core/notifications/reminder_service.dart';
 import '../../core/imagegen/image_gen_service.dart';
 import '../../core/memory/memory_service.dart';
 import '../chat/history_store.dart';
@@ -215,6 +216,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               );
             },
           ),
+          const SizedBox(height: 16),
+          Text('Morning briefing',
+              style: Theme.of(context).textTheme.titleSmall),
+          const _BriefingSettings(),
           const SizedBox(height: 16),
           Text('Data', style: Theme.of(context).textTheme.titleSmall),
           ListTile(
@@ -486,6 +491,97 @@ class _AutoBackupTileState extends State<_AutoBackupTile> {
             child: Text(
               _status,
               style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+
+/// Daily briefing controls: enable/disable plus the wake-up time. The
+/// repeating notification is rescheduled on every change.
+class _BriefingSettings extends StatefulWidget {
+  const _BriefingSettings();
+
+  @override
+  State<_BriefingSettings> createState() => _BriefingSettingsState();
+}
+
+class _BriefingSettingsState extends State<_BriefingSettings> {
+  static const _enabledKey = 'nova_briefing_enabled';
+  static const _hourKey = 'nova_briefing_hour';
+  static const _minuteKey = 'nova_briefing_minute';
+
+  bool _enabled = false;
+  int _hour = 8;
+  int _minute = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(() {
+        _enabled = prefs.getBool(_enabledKey) ?? false;
+        _hour = prefs.getInt(_hourKey) ?? 8;
+        _minute = prefs.getInt(_minuteKey) ?? 0;
+      });
+    });
+  }
+
+  Future<void> _apply() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_enabledKey, _enabled);
+    await prefs.setInt(_hourKey, _hour);
+    await prefs.setInt(_minuteKey, _minute);
+    if (_enabled) {
+      await ReminderService.instance.scheduleBriefing(_hour, _minute);
+    } else {
+      await ReminderService.instance.cancelBriefing();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final timeLabel =
+        '${_hour.toString().padLeft(2, '0')}:${_minute.toString().padLeft(2, '0')}';
+    return Column(
+      children: [
+        SwitchListTile(
+          secondary: const Icon(Icons.wb_sunny_outlined),
+          title: const Text('Morning briefing'),
+          subtitle: Text(
+            _enabled
+                ? 'Daily at $timeLabel — tap the notification, Nova speaks'
+                : 'Off',
+          ),
+          contentPadding: EdgeInsets.zero,
+          value: _enabled,
+          onChanged: (v) {
+            setState(() => _enabled = v);
+            _apply();
+          },
+        ),
+        if (_enabled)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.schedule),
+              label: Text('Change time ($timeLabel)'),
+              onPressed: () async {
+                final picked = await showTimePicker(
+                  context: context,
+                  initialTime: TimeOfDay(hour: _hour, minute: _minute),
+                );
+                if (picked != null) {
+                  setState(() {
+                    _hour = picked.hour;
+                    _minute = picked.minute;
+                  });
+                  await _apply();
+                }
+              },
             ),
           ),
       ],

@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/backup/auto_backup_service.dart';
+import 'core/notifications/reminder_service.dart';
 import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_screen.dart';
 import 'core/rag/rag_service.dart';
@@ -63,6 +64,40 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
     RagService.instance.initializeIfIndexed();
     widget.settings.addListener(_onSettingsChanged);
     _wireVoiceAutostart();
+    _wireMorningBriefing();
+  }
+
+  /// Morning briefing: a tap on the daily notification — cold or warm —
+  /// makes Nova generate a short spoken briefing as an assistant message
+  /// (spoken automatically when speak-replies is on).
+  void _wireMorningBriefing() {
+    const prompt = 'It is morning. Give the user their morning briefing: '
+        'greet them, say the date and day of the week, weave in anything '
+        'you remember about them, and close with one sentence of '
+        'encouragement. Under 80 words, spoken style, no markdown.';
+    ReminderService.instance.responses.listen((r) {
+      if (r.payload == ReminderService.briefingPayload) {
+        _chat.generateSystem(prompt);
+      }
+    });
+    // Re-arm the daily notification on every startup: force-stops and
+    // crashes cancel the app's alarms, and the boot receiver alone
+    // doesn't cover those. zonedSchedule with the same id is a replace,
+    // so this is cheap and idempotent.
+    SharedPreferences.getInstance().then((prefs) {
+      if (prefs.getBool('nova_briefing_enabled') ?? false) {
+        ReminderService.instance.scheduleBriefing(
+          prefs.getInt('nova_briefing_hour') ?? 8,
+          prefs.getInt('nova_briefing_minute') ?? 0,
+        );
+      }
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final payload = await ReminderService.instance.launchPayload();
+      if (payload == ReminderService.briefingPayload) {
+        _chat.generateSystem(prompt);
+      }
+    });
   }
 
   /// Voice-first entry from the home widget: cold starts are consumed once
