@@ -2,6 +2,25 @@ import 'package:material_ui/material_ui.dart';
 
 import 'settings_controller.dart';
 
+const _modelPresets = <(String, String)>[
+  (
+    'Qwen2-VL 2B — vision (default)',
+    'https://huggingface.co/litert-community/Qwen2-VL-2B/resolve/main/Qwen2-VL-2B.litertlm',
+  ),
+  (
+    'Qwen2.5 3B — smarter',
+    'https://huggingface.co/bartowski/Qwen2.5-3B-Instruct-GGUF/resolve/main/Qwen2.5-3B-Instruct-Q4_K_M.gguf',
+  ),
+  (
+    'Qwen2.5 1.5B — faster',
+    'https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
+  ),
+  (
+    'SmolLM2 135M — tiny (test)',
+    'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf',
+  ),
+];
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.settings});
 
@@ -15,6 +34,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late final TextEditingController _geminiKey;
   late final TextEditingController _hfToken;
   late final TextEditingController _modelUrl;
+  bool _customModel = false;
+
+  static String _presetFor(String url) {
+    for (final p in _modelPresets) {
+      if (p.$2 == url) return url;
+    }
+    return 'custom';
+  }
 
   @override
   void initState() {
@@ -59,7 +86,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: const Column(
               children: [
                 RadioListTile<BackendKind>(
-                  title: Text('On-device (Gemma)'),
+                  title: Text('On-device'),
                   subtitle: Text(
                     'Free, private, offline. Downloads a model once.',
                   ),
@@ -81,18 +108,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
             obscureText: true,
             decoration: const InputDecoration(
               labelText: 'HuggingFace token',
-              helperText: 'Needed once to download the on-device Gemma model',
+              helperText: 'Only needed for license-gated models (e.g. Gemma); the defaults download anonymously',
               border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _modelUrl,
+          DropdownButtonFormField<String>(
+            initialValue: _presetFor(_modelUrl.text),
             decoration: const InputDecoration(
-              labelText: 'Model URL',
+              labelText: 'On-device model',
               border: OutlineInputBorder(),
             ),
+            items: [
+              for (final (label, url) in _modelPresets)
+                DropdownMenuItem(
+                value: url,
+                child: Text(label, overflow: TextOverflow.ellipsis),
+              ),
+              const DropdownMenuItem(
+                value: 'custom',
+                child: Text('Custom URL…'),
+              ),
+            ],
+            onChanged: (v) {
+              if (v == null) return;
+              setState(() {
+                _customModel = v == 'custom';
+                if (!_customModel) _modelUrl.text = v;
+              });
+            },
           ),
+          if (_customModel ||
+              !_modelPresets.any((p) => p.$2 == _modelUrl.text)) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: _modelUrl,
+              decoration: const InputDecoration(
+                labelText: 'Custom model URL (.litertlm / .gguf / .task)',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
           const SizedBox(height: 12),
           TextField(
             controller: _geminiKey,

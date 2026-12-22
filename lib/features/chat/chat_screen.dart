@@ -21,7 +21,7 @@ class ChatScreen extends StatefulWidget {
   });
 
   final ChatController controller;
-  final VoidCallback? onOpenSettings;
+  final void Function(BuildContext context)? onOpenSettings;
   final bool speakReplies;
   final ValueChanged<bool>? onToggleSpeak;
 
@@ -77,7 +77,11 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.controller.conversationTitle),
+        title: AnimatedBuilder(
+          animation: widget.controller,
+          builder: (context, _) =>
+              Text(widget.controller.conversationTitle),
+        ),
         actions: [
           IconButton(
             icon: Icon(
@@ -90,7 +94,7 @@ class _ChatScreenState extends State<ChatScreen> {
             IconButton(
               icon: const Icon(Icons.settings_outlined),
               tooltip: 'Settings',
-              onPressed: widget.onOpenSettings,
+              onPressed: () => widget.onOpenSettings?.call(context),
             ),
           IconButton(
             icon: const Icon(Icons.edit_outlined),
@@ -299,12 +303,25 @@ class _ComposerState extends State<_Composer> {
     _speechAvailable = await _speech.initialize();
     if (!_speechAvailable) return;
     setState(() => _listening = true);
+    _speech.statusListener = (status) {
+      if (status == 'notListening' && _listening) {
+        setState(() => _listening = false);
+      }
+    };
     await _speech.listen(
       onResult: (result) {
         widget.controller.text = result.recognizedWords;
         widget.controller.selection = TextSelection.collapsed(
           offset: widget.controller.text.length,
         );
+        // Voice loop: a finished utterance sends itself, and the reply is
+        // spoken back (when speak-replies is on) — full hands-free turn.
+        if (result.finalResult) {
+          setState(() => _listening = false);
+          if (result.recognizedWords.trim().isNotEmpty) {
+            widget.onSend();
+          }
+        }
       },
     );
   }

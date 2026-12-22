@@ -1,5 +1,6 @@
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
+import 'package:flutter_edge_ai_llama/flutter_edge_ai_llama.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'features/chat/chat_controller.dart';
@@ -12,7 +13,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = await SettingsController.load();
   await FlutterEdgeAi.initialize(
-    inferenceEngines: const [LiteRtLmEngine()],
+    inferenceEngines: const [LiteRtLmEngine(), LlamaEngineProvider()],
     huggingFaceToken: settings.huggingFaceToken.isEmpty
         ? null
         : settings.huggingFaceToken,
@@ -80,7 +81,7 @@ class _GenAiAppState extends State<GenAiApp> {
         controller: _chat,
         speakReplies: widget.settings.speakReplies,
         onToggleSpeak: (v) => widget.settings.update(speakReplies: v),
-        onOpenSettings: () {
+        onOpenSettings: (context) {
           Navigator.of(context).push(
             MaterialPageRoute<void>(
               builder: (_) => SettingsScreen(settings: widget.settings),

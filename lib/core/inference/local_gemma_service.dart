@@ -56,6 +56,8 @@ class LocalGemmaService implements InferenceService {
       modelType: _familyFor(modelUrl),
       fileType: modelUrl.endsWith('.litertlm')
           ? ModelFileType.litertlm
+          : modelUrl.endsWith('.gguf')
+          ? ModelFileType.gguf
           : ModelFileType.task,
     ).fromNetwork(modelUrl);
     if (onProgress != null) {
@@ -66,16 +68,19 @@ class LocalGemmaService implements InferenceService {
     // No preferredBackend override: LiteRT-LM picks the best available
     // backend per device (GPU/NPU on real phones, CPU elsewhere) and
     // falls back automatically when one fails to initialize.
+    // Vision is only requested for .litertlm models — GGUF vision needs
+    // projector plumbing Nova doesn't ship.
+    final vision = modelUrl.endsWith('.litertlm');
     _model = await FlutterEdgeAi.getActiveModel(
       maxTokens: 2048,
-      supportImage: true,
+      supportImage: vision,
     );
     _chat = await _model!.openChat(
       temperature: 0.8,
       topK: 40,
       topP: 0.95,
       tokenBuffer: 256,
-      supportImage: true,
+      supportImage: vision,
     );
   }
 
