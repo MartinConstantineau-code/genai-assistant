@@ -53,7 +53,7 @@ class CloudGeminiService implements InferenceService {
   }
 
   @override
-  Future<void> resetContext() async {}
+  Future<void> resetContext({List<app.ChatMessage>? replay}) async {}
 
   @override
   Future<void> dispose() async {

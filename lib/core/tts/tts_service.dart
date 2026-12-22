@@ -10,10 +10,27 @@ class TtsService {
   final FlutterTts _tts = FlutterTts();
   bool _initialized = false;
 
+  final List<void Function()> _completionListeners = [];
+
+  /// Registered listeners fire when an utterance finishes speaking.
+  /// The continuous voice loop uses this to re-open the microphone.
+  void addCompletionListener(void Function() listener) {
+    _completionListeners.add(listener);
+  }
+
+  void removeCompletionListener(void Function() listener) {
+    _completionListeners.remove(listener);
+  }
+
   Future<void> _init() async {
     if (_initialized) return;
     await _tts.setSpeechRate(0.5);
     await _tts.setVolume(1.0);
+    _tts.setCompletionHandler(() {
+      for (final listener in List.of(_completionListeners)) {
+        listener();
+      }
+    });
     _initialized = true;
   }
 

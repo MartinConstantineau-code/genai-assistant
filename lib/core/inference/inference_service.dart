@@ -30,7 +30,9 @@ abstract class InferenceService {
 
   /// Drops the model's conversational context. Called when the user
   /// switches or starts a conversation so turns don't leak across chats.
-  Future<void> resetContext();
+  /// When [replay] is given, the model's context is rebuilt from those
+  /// messages — used after editing or regenerating history mid-conversation.
+  Future<void> resetContext({List<ChatMessage>? replay});
 
   Future<void> dispose();
 }

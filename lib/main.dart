@@ -92,6 +92,10 @@ class _GenAiAppState extends State<GenAiApp> {
           brightness: Brightness.dark,
         ),
       ),
+      localizationsDelegates: const [
+        DefaultMaterialLocalizations.delegate,
+        DefaultWidgetsLocalizations.delegate,
+      ],
       home: _showOnboarding
           ? OnboardingScreen(
               settings: widget.settings,

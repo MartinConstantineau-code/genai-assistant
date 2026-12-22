@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
@@ -117,8 +118,29 @@ class LocalGemmaService implements InferenceService {
   }
 
   @override
-  Future<void> resetContext() async {
-    await _chat?.clearHistory();
+  Future<void> resetContext({List<app.ChatMessage>? replay}) async {
+    final chat = _chat;
+    if (chat == null) return;
+    if (replay == null) {
+      await chat.clearHistory();
+      return;
+    }
+    final turns = <Message>[];
+    for (final m in replay) {
+      if (m.isStreaming || m.text.trim().isEmpty) continue;
+      final isUser = m.role == app.MessageRole.user;
+      if (isUser && m.imagePath != null) {
+        try {
+          final bytes = await File(m.imagePath!).readAsBytes();
+          turns.add(
+            Message.withImage(text: m.text, imageBytes: bytes, isUser: true),
+          );
+          continue;
+        } catch (_) {}
+      }
+      turns.add(Message.text(text: m.text, isUser: isUser));
+    }
+    await chat.clearHistory(replayHistory: turns);
   }
 
   @override

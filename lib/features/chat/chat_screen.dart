@@ -5,8 +5,10 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/tts/tts_service.dart';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../models/message.dart';
@@ -85,6 +87,30 @@ class _ChatScreenState extends State<ChatScreen> {
               Text(widget.controller.conversationTitle),
         ),
         actions: [
+          PopupMenuButton<String>(
+            icon: const Icon(Icons.more_vert),
+            onSelected: (v) {
+              if (v == 'export') {
+                SharePlus.instance.share(
+                  ShareParams(
+                    text: widget.controller.transcript(),
+                    subject: widget.controller.conversationTitle,
+                  ),
+                );
+              } else if (v == 'copy') {
+                Clipboard.setData(
+                  ClipboardData(text: widget.controller.transcript()),
+                );
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Conversation copied')),
+                );
+              }
+            },
+            itemBuilder: (context) => const [
+              PopupMenuItem(value: 'export', child: Text('Share as markdown')),
+              PopupMenuItem(value: 'copy', child: Text('Copy transcript')),
+            ],
+          ),
           IconButton(
             icon: Icon(
               widget.speakReplies ? Icons.volume_up : Icons.volume_off,
@@ -203,13 +229,26 @@ class _ChatScreenState extends State<ChatScreen> {
                           controller: _scroll,
                           padding: const EdgeInsets.all(12),
                           itemCount: widget.controller.messages.length,
-                          itemBuilder: (context, i) =>
-                              _MessageBubble(widget.controller.messages[i]),
+                          itemBuilder: (context, i) => _MessageBubble(
+                            widget.controller.messages[i],
+                            controller: widget.controller,
+                            isLastAssistant: i ==
+                                    widget.controller.messages.length - 1 &&
+                                widget.controller.messages[i].role ==
+                                    MessageRole.assistant,
+                            onEdit: (text) {
+                              _input.text = text;
+                              _input.selection = TextSelection.collapsed(
+                                offset: text.length,
+                              );
+                            },
+                          ),
                         ),
                 ),
                 _Composer(
                   controller: _input,
                   enabled: !widget.controller.generating,
+                  speakReplies: widget.speakReplies,
                   onSend: _send,
                   pendingImage: _pendingImage,
                   onPickImage: _pickImage,
@@ -225,9 +264,71 @@ class _ChatScreenState extends State<ChatScreen> {
 }
 
 class _MessageBubble extends StatelessWidget {
-  const _MessageBubble(this.message);
+  const _MessageBubble(
+    this.message, {
+    this.controller,
+    this.isLastAssistant = false,
+    this.onEdit,
+  });
 
   final ChatMessage message;
+  final ChatController? controller;
+  final bool isLastAssistant;
+
+  /// Receives the text when the user picks "edit and resend".
+  final ValueChanged<String>? onEdit;
+
+  void _showActions(BuildContext context) {
+    final c = controller;
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.copy_outlined),
+              title: const Text('Copy'),
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: message.text));
+                Navigator.pop(sheetContext);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.share_outlined),
+              title: const Text('Share'),
+              onTap: () {
+                SharePlus.instance.share(ShareParams(text: message.text));
+                Navigator.pop(sheetContext);
+              },
+            ),
+            if (message.role == MessageRole.user && c != null)
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Edit and resend'),
+                subtitle: const Text('Replies after this point are removed'),
+                onTap: () async {
+                  Navigator.pop(sheetContext);
+                  final text = await c.editFrom(message.id);
+                  if (text != null) onEdit?.call(text);
+                },
+              ),
+            if (message.role == MessageRole.assistant &&
+                isLastAssistant &&
+                c != null)
+              ListTile(
+                leading: const Icon(Icons.refresh),
+                title: const Text('Regenerate'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  c.regenerate();
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -264,8 +365,7 @@ class _MessageBubble extends StatelessWidget {
           if (!isUser && !message.isStreaming && message.text.isNotEmpty)
             MarkdownBody(
               data: message.text,
-              selectable: true,
-              styleSheet: MarkdownStyleSheet(
+                styleSheet: MarkdownStyleSheet(
                 code: TextStyle(
                   fontFamily: 'monospace',
                   fontSize: 13,
@@ -299,13 +399,17 @@ class _MessageBubble extends StatelessWidget {
     if (isUser || message.isStreaming || message.text.isEmpty) {
       return Align(
         alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-        child: bubble,
+        child: GestureDetector(
+          onLongPress: () => _showActions(context),
+          child: bubble,
+        ),
       );
     }
     return Align(
       alignment: Alignment.centerLeft,
       child: GestureDetector(
         onTap: () => TtsService.instance.speak(message.text),
+        onLongPress: () => _showActions(context),
         child: bubble,
       ),
     );
@@ -317,6 +421,7 @@ class _Composer extends StatefulWidget {
     required this.controller,
     required this.enabled,
     required this.onSend,
+    this.speakReplies = true,
     this.pendingImage,
     this.onPickImage,
     this.onClearImage,
@@ -325,6 +430,7 @@ class _Composer extends StatefulWidget {
   final TextEditingController controller;
   final bool enabled;
   final VoidCallback onSend;
+  final bool speakReplies;
   final XFile? pendingImage;
   final VoidCallback? onPickImage;
   final VoidCallback? onClearImage;
@@ -338,32 +444,67 @@ class _ComposerState extends State<_Composer> {
   bool _listening = false;
   bool _speechAvailable = false;
 
+  /// Continuous voice mode: once started, each finished utterance sends
+  /// itself, the reply is spoken, and the microphone re-opens when the
+  /// reply finishes — hands-free back-and-forth until the mic is tapped
+  /// again. When replies are muted, the mic re-opens as soon as the reply
+  /// finishes generating instead.
+  bool _voiceMode = false;
+  bool _awaitingReply = false;
+
+  void _onReplySpoken() {
+    _awaitingReply = false;
+    if (_voiceMode && mounted && !_listening) _startListening();
+  }
+
   Future<void> _toggleListening() async {
-    if (_listening) {
+    if (_voiceMode) {
+      _voiceMode = false;
+      _awaitingReply = false;
+      TtsService.instance.removeCompletionListener(_onReplySpoken);
       await _speech.stop();
       setState(() => _listening = false);
       return;
     }
     _speechAvailable = await _speech.initialize();
     if (!_speechAvailable) return;
+    _voiceMode = true;
+    TtsService.instance.addCompletionListener(_onReplySpoken);
+    _startListening();
+  }
+
+  Future<void> _startListening() async {
+    if (!_voiceMode || !mounted) return;
     setState(() => _listening = true);
     _speech.statusListener = (status) {
-      if (status == 'notListening' && _listening) {
-        setState(() => _listening = false);
+      // Silence without speech ends the session's recognizer; reopen it
+      // unless we are waiting for Nova's reply.
+      if (status == 'notListening' && _voiceMode && !_awaitingReply) {
+        _listening = false;
+        _startListening();
       }
     };
     await _speech.listen(
       onResult: (result) {
-        widget.controller.text = result.recognizedWords;
-        widget.controller.selection = TextSelection.collapsed(
-          offset: widget.controller.text.length,
-        );
-        // Voice loop: a finished utterance sends itself, and the reply is
-        // spoken back (when speak-replies is on) — full hands-free turn.
+        if (result.recognizedWords.isNotEmpty) {
+          widget.controller.text = result.recognizedWords;
+          widget.controller.selection = TextSelection.collapsed(
+            offset: widget.controller.text.length,
+          );
+        }
         if (result.finalResult) {
-          setState(() => _listening = false);
+          _listening = false;
           if (result.recognizedWords.trim().isNotEmpty) {
+            _awaitingReply = true;
             widget.onSend();
+            // Muted replies never fire the TTS completion handler — reopen
+            // the mic when generation ends instead (enabled flips true).
+            if (!widget.speakReplies) {
+              _awaitingReply = false;
+              Future.delayed(const Duration(seconds: 1), () {
+                if (_voiceMode && mounted && !_listening) _startListening();
+              });
+            }
           }
         }
       },
@@ -372,6 +513,8 @@ class _ComposerState extends State<_Composer> {
 
   @override
   void dispose() {
+    _voiceMode = false;
+    TtsService.instance.removeCompletionListener(_onReplySpoken);
     _speech.stop();
     super.dispose();
   }
@@ -434,9 +577,19 @@ class _ComposerState extends State<_Composer> {
               const SizedBox(width: 8),
               IconButton(
                 onPressed: widget.enabled ? _toggleListening : null,
-                icon: Icon(_listening ? Icons.mic : Icons.mic_none),
-                color: _listening ? Theme.of(context).colorScheme.error : null,
-                tooltip: _listening ? 'Stop listening' : 'Voice input',
+                icon: Icon(
+                  _voiceMode
+                      ? (_listening ? Icons.mic : Icons.more_horiz)
+                      : Icons.mic_none,
+                ),
+                color: _voiceMode
+                    ? (_listening
+                        ? Theme.of(context).colorScheme.error
+                        : Theme.of(context).colorScheme.primary)
+                    : null,
+                tooltip: _voiceMode
+                    ? 'Stop voice conversation'
+                    : 'Start voice conversation',
               ),
               IconButton.filled(
                 onPressed: widget.enabled ? widget.onSend : null,

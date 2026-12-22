@@ -114,15 +114,7 @@ class ChatController extends ChangeNotifier {
         imagePath: imagePath,
       ),
     );
-    final pending = ChatMessage(
-      id: '${conversationId}_a${_counter++}',
-      role: MessageRole.assistant,
-      text: '',
-      createdAt: DateTime.now(),
-      isStreaming: true,
-    );
-    messages.add(pending);
-    _persist(messages[messages.length - 2]);
+    _persist(messages[messages.length - 1]);
     const genericTitles = {'New conversation', 'Conversation'};
     if (genericTitles.contains(conversationTitle) && trimmed.isNotEmpty) {
       conversationTitle = trimmed.length > 40
@@ -134,6 +126,22 @@ class ChatController extends ChangeNotifier {
       );
       conversations = await HistoryStore.instance.loadConversations();
     }
+    await _generateFor(trimmed, imagePath);
+  }
+
+  /// Run one assistant turn for [trimmed]: appends the streaming placeholder,
+  /// initializes the backend if needed, streams tokens, persists the result.
+  /// Shared by [send], [regenerate] and edit-resend.
+  Future<void> _generateFor(String trimmed, String? imagePath) async {
+    generating = true;
+    final pending = ChatMessage(
+      id: '${conversationId}_a${_counter++}',
+      role: MessageRole.assistant,
+      text: '',
+      createdAt: DateTime.now(),
+      isStreaming: true,
+    );
+    messages.add(pending);
     notifyListeners();
 
     // RAG: ground the reply in imported documents when relevant chunks exist.
@@ -220,6 +228,67 @@ class ChatController extends ChangeNotifier {
       generating = false;
       notifyListeners();
     }
+  }
+
+  /// Remove the last assistant answer and generate a fresh one for the
+  /// same user turn. The model context is rebuilt from the truncated
+  /// history so it never sees the discarded answer.
+  Future<void> regenerate() async {
+    if (generating) return;
+    final ai = messages.lastIndexWhere((m) => m.role == MessageRole.assistant);
+    if (ai < 0) return;
+    var ui = -1;
+    for (var i = ai - 1; i >= 0; i--) {
+      if (messages[i].role == MessageRole.user) {
+        ui = i;
+        break;
+      }
+    }
+    if (ui < 0) return;
+    final userMessage = messages[ui];
+    for (final m in messages.sublist(ui + 1)) {
+      HistoryStore.instance.delete(m.id);
+    }
+    messages.removeRange(ui + 1, messages.length);
+    error = null;
+    notifyListeners();
+    await _inference.resetContext(
+      replay: List.unmodifiable(messages),
+    );
+    await _generateFor(userMessage.text, userMessage.imagePath);
+  }
+
+  /// Truncate the conversation at [messageId] (inclusive) and return the
+  /// message text for the composer — the user edits and sends it again.
+  Future<String?> editFrom(String messageId) async {
+    if (generating) return null;
+    final i = messages.indexWhere((m) => m.id == messageId);
+    if (i < 0 || messages[i].role != MessageRole.user) return null;
+    final text = messages[i].text;
+    for (final m in messages.sublist(i)) {
+      HistoryStore.instance.delete(m.id);
+    }
+    messages.removeRange(i, messages.length);
+    error = null;
+    notifyListeners();
+    await _inference.resetContext(
+      replay: List.unmodifiable(messages),
+    );
+    return text;
+  }
+
+  /// Plain-text transcript for copy/export.
+  String transcript() {
+    final buf = StringBuffer('# $conversationTitle\n\n');
+    for (final m in messages) {
+      if (m.isStreaming) continue;
+      final who = m.role == MessageRole.user ? 'You' : 'Nova';
+      buf.writeln('**$who:** ${m.text}\n');
+      if (m.sources.isNotEmpty) {
+        buf.writeln('_Sources: ${m.sources.join(', ')}_\n');
+      }
+    }
+    return buf.toString();
   }
 
   void dismissError() {
