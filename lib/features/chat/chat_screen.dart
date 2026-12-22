@@ -15,6 +15,7 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../media/media_screen.dart';
 import '../search/search_screen.dart';
 
 import 'package:speech_to_text/speech_to_text.dart';
@@ -64,6 +65,7 @@ class _ChatScreenState extends State<ChatScreen> {
   }
 
   void _send() async {
+    HapticFeedback.lightImpact();
     final text = _input.text;
     final image = _pendingImage;
     if (widget.controller.generating) return; // keep input for later
@@ -121,6 +123,18 @@ class _ChatScreenState extends State<ChatScreen> {
                   },
                 ),
               const Divider(),
+              ListTile(
+                leading: const Icon(Icons.photo_library_outlined),
+                title: const Text('Media'),
+                onTap: () {
+                  if (inDrawer) Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const MediaScreen(),
+                    ),
+                  );
+                },
+              ),
               ListTile(
                 leading: const Icon(Icons.description_outlined),
                 title: const Text('Documents'),
@@ -188,6 +202,14 @@ class _ChatScreenState extends State<ChatScreen> {
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(content: Text('Conversation copied')),
                     );
+                  } else if (v == 'photos') {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => MediaScreen(
+                          conversationId: widget.controller.conversationId,
+                        ),
+                      ),
+                    );
                   }
                 },
                 itemBuilder: (context) => const [
@@ -196,6 +218,10 @@ class _ChatScreenState extends State<ChatScreen> {
                     child: Text('Share as markdown'),
                   ),
                   PopupMenuItem(value: 'copy', child: Text('Copy transcript')),
+                  PopupMenuItem(
+                    value: 'photos',
+                    child: Text('Photos in this chat'),
+                  ),
                 ],
               ),
               IconButton(
@@ -344,9 +370,25 @@ class _ChatScreenState extends State<ChatScreen> {
                                 ),
                               Expanded(
                                 child: widget.controller.messages.isEmpty
-                                    ? const Center(
-                                        child: Text(
-                                          'Ask anything — runs on-device.',
+                                    ? Center(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.auto_awesome,
+                                              size: 56,
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .primary
+                                                  .withValues(alpha: 0.6),
+                                            ),
+                                            const SizedBox(height: 12),
+                                            const Text(
+                                              'Ask anything — runs on-device.\n'
+                                              'Private, offline, free.',
+                                              textAlign: TextAlign.center,
+                                            ),
+                                          ],
                                         ),
                                       )
                                     : ListView.builder(
@@ -478,66 +520,82 @@ class _MessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final isUser = message.role == MessageRole.user;
     final colors = Theme.of(context).colorScheme;
-    final bubble = Container(
-      margin: const EdgeInsets.symmetric(vertical: 4),
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      constraints: BoxConstraints(
-        maxWidth: MediaQuery.of(context).size.width * 0.8,
+    // Entrance animation: fade + slight rise. The tween is constant, so
+    // streaming rebuilds never restart it — only the first build animates.
+    final bubble = TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(
+          offset: Offset(0, 8 * (1 - t)),
+          child: child,
+        ),
       ),
-      decoration: BoxDecoration(
-        color: isUser
-            ? colors.primaryContainer
-            : colors.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (message.imagePath != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.file(
-                  File(message.imagePath!),
-                  height: 160,
-                  fit: BoxFit.cover,
-                ),
-              ),
-            ),
-          if (!isUser && !message.isStreaming && message.text.isNotEmpty)
-            MarkdownBody(
-              data: message.text,
-              styleSheet: MarkdownStyleSheet(
-                code: TextStyle(
-                  fontFamily: 'monospace',
-                  fontSize: 13,
-                  backgroundColor: colors.surface,
-                ),
-                codeblockDecoration: BoxDecoration(
-                  color: colors.surface,
+      child: Container(
+        margin: const EdgeInsets.symmetric(vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        constraints: BoxConstraints(
+          maxWidth: MediaQuery.of(context).size.width * 0.8,
+        ),
+        decoration: BoxDecoration(
+          color: isUser
+              ? colors.primaryContainer
+              : colors.surfaceContainerHighest,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (message.imagePath != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: ClipRRect(
                   borderRadius: BorderRadius.circular(8),
+                  child: Image.file(
+                    File(message.imagePath!),
+                    height: 160,
+                    fit: BoxFit.cover,
+                  ),
                 ),
               ),
-            )
-          else
-            Text(
-              message.isStreaming && message.text.isEmpty ? '…' : message.text,
-            ),
-          if (!isUser && message.sources.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                'Sources: ${message.sources.join(', ')}',
-                style: TextStyle(
-                  fontSize: 11,
-                  fontStyle: FontStyle.italic,
-                  color: colors.onSurfaceVariant,
+            if (!isUser && !message.isStreaming && message.text.isNotEmpty)
+              MarkdownBody(
+                data: message.text,
+                styleSheet: MarkdownStyleSheet(
+                  code: TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 13,
+                    backgroundColor: colors.surface,
+                  ),
+                  codeblockDecoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+              )
+            else
+              Text(
+                message.isStreaming && message.text.isEmpty
+                    ? '…'
+                    : message.text,
+              ),
+            if (!isUser && message.sources.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Sources: ${message.sources.join(', ')}',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontStyle: FontStyle.italic,
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
     if (isUser || message.isStreaming || message.text.isEmpty) {

@@ -13,7 +13,7 @@ void main() {
       home: ChatScreen(controller: ChatController(MockInferenceService())),
     ));
 
-    expect(find.text('Ask anything — runs on-device.'), findsOneWidget);
+    expect(find.textContaining('Ask anything'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'hello');
     await tester.tap(find.byIcon(Icons.send));

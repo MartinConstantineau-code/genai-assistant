@@ -10,10 +10,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/backup/auto_backup_service.dart';
 import '../../core/backup/drive_backup_service.dart';
+
 import 'package:geolocator/geolocator.dart';
 
 import '../../core/briefing/briefing_data.dart';
+import '../../core/inference/nova_tools.dart';
 import '../../core/quickreplies/quick_replies.dart';
+import '../../core/routines/routine_service.dart';
 import '../../core/notifications/reminder_service.dart';
 import '../../core/imagegen/image_gen_service.dart';
 import '../../core/memory/memory_service.dart';
@@ -144,9 +147,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
             items: [
               for (final (label, url) in _modelPresets)
                 DropdownMenuItem(
-                value: url,
-                child: Text(label, overflow: TextOverflow.ellipsis),
-              ),
+                  value: url,
+                  child: Text(label, overflow: TextOverflow.ellipsis),
+                ),
               const DropdownMenuItem(
                 value: 'custom',
                 child: Text('Custom URL…'),
@@ -188,9 +191,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           Text('Voice', style: Theme.of(context).textTheme.titleSmall),
           _WakeWordSwitch(),
           const SizedBox(height: 8),
-          Text('Quick replies',
-              style: Theme.of(context).textTheme.titleSmall),
+          Text('Quick replies', style: Theme.of(context).textTheme.titleSmall),
           const _QuickRepliesEditor(),
+          const SizedBox(height: 8),
+          Text('Routines', style: Theme.of(context).textTheme.titleSmall),
+          const _RoutinesEditor(),
+          const SizedBox(height: 8),
+          const _HomeAddressTile(),
           const SizedBox(height: 8),
           ListTile(
             leading: const Icon(Icons.psychology_outlined),
@@ -200,15 +207,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             contentPadding: EdgeInsets.zero,
             onTap: () {
               Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => const MemoriesScreen(),
-                ),
+                MaterialPageRoute<void>(builder: (_) => const MemoriesScreen()),
               );
             },
           ),
           const SizedBox(height: 16),
-          Text('Image generation',
-              style: Theme.of(context).textTheme.titleSmall),
+          Text(
+            'Image generation',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
           const SizedBox(height: 8),
           _ImageGenSettings(),
           const SizedBox(height: 16),
@@ -227,22 +234,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
             },
           ),
           const SizedBox(height: 16),
-          Text('Morning briefing',
-              style: Theme.of(context).textTheme.titleSmall),
+          Text(
+            'Morning briefing',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
           const _BriefingSettings(),
           const SizedBox(height: 16),
           Text('Data', style: Theme.of(context).textTheme.titleSmall),
           ListTile(
             leading: const Icon(Icons.file_upload_outlined),
             title: const Text('Export all data'),
-            subtitle: const Text('Every conversation + Nova\'s memories as JSON'),
+            subtitle: const Text(
+              'Every conversation + Nova\'s memories as JSON',
+            ),
             contentPadding: EdgeInsets.zero,
             onTap: () => _exportAll(context),
           ),
           ListTile(
             leading: const Icon(Icons.file_download_outlined),
             title: const Text('Import backup'),
-            subtitle: const Text('Restore conversations + memories from a Nova export'),
+            subtitle: const Text(
+              'Restore conversations + memories from a Nova export',
+            ),
             contentPadding: EdgeInsets.zero,
             onTap: () => _importAll(context),
           ),
@@ -255,8 +268,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// Shared restore logic for both file import and Drive restore.
   static Future<String> importPayload(Map payload) async {
-    final convos = await HistoryStore.instance
-        .importAll(payload['conversations'] as List);
+    final convos = await HistoryStore.instance.importAll(
+      payload['conversations'] as List,
+    );
     final memories = payload['memories'] is List
         ? await MemoryService.mergeAll(payload['memories'] as List)
         : 0;
@@ -284,10 +298,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         const JsonEncoder.withIndent('  ').convert(payload),
       );
       await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path)],
-          subject: 'Nova data export',
-        ),
+        ShareParams(files: [XFile(file.path)], subject: 'Nova data export'),
       );
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Export failed: $e')));
@@ -313,8 +324,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
         );
         return;
       }
-      final convos = await HistoryStore.instance
-          .importAll(payload['conversations'] as List);
+      final convos = await HistoryStore.instance.importAll(
+        payload['conversations'] as List,
+      );
       final memories = payload['memories'] is List
           ? await MemoryService.mergeAll(payload['memories'] as List)
           : 0;
@@ -331,7 +343,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 }
-
 
 /// Size/quality pickers for on-device image generation. SD-Turbo is
 /// distilled for 1-step generation; more steps cost linear time for
@@ -409,7 +420,6 @@ class _ImageGenSettingsState extends State<_ImageGenSettings> {
   }
 }
 
-
 /// Whether continuous voice mode only reacts to utterances starting with
 /// "Nova". Off = every utterance is sent as a message.
 class _WakeWordSwitch extends StatefulWidget {
@@ -452,7 +462,6 @@ class _WakeWordSwitchState extends State<_WakeWordSwitch> {
   }
 }
 
-
 /// Automatic-backup switch with live status: when the last backup ran
 /// and where the file lives (Android/data/…/files/backups, visible in
 /// the Files app). Backups fire on every trip to background.
@@ -484,7 +493,7 @@ class _AutoBackupTileState extends State<_AutoBackupTile> {
       final when = last == 0
           ? 'not run yet'
           : 'last backup ${DateTime.fromMillisecondsSinceEpoch(last)}'
-              .replaceAll(RegExp(r'\.\d{6}.*\$'), '');
+                .replaceAll(RegExp(r'\.\d{6}.*\$'), '');
       _status = '$when — ${dir?.path ?? 'unavailable'}';
     });
   }
@@ -510,16 +519,12 @@ class _AutoBackupTileState extends State<_AutoBackupTile> {
         if (_enabled && _status.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(left: 16, bottom: 8),
-            child: Text(
-              _status,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
+            child: Text(_status, style: Theme.of(context).textTheme.bodySmall),
           ),
       ],
     );
   }
 }
-
 
 /// Google Drive cloud backup: sign in, back up now, restore. Hidden
 /// appDataFolder storage — doesn't clutter the user's Drive.
@@ -544,9 +549,11 @@ class _DriveBackupTileState extends State<_DriveBackupTile> {
     SharedPreferences.getInstance().then((prefs) {
       final last = prefs.getInt(DriveBackupService.lastSyncKey) ?? 0;
       if (mounted && last > 0) {
-        setState(() => _status =
-            'last sync ${DateTime.fromMillisecondsSinceEpoch(last)}'
-                .replaceAll(RegExp(r'\.\d{6}.*$'), ''));
+        setState(
+          () =>
+              _status = 'last sync ${DateTime.fromMillisecondsSinceEpoch(last)}'
+                  .replaceAll(RegExp(r'\.\d{6}.*$'), ''),
+        );
       }
     });
   }
@@ -589,8 +596,8 @@ class _DriveBackupTileState extends State<_DriveBackupTile> {
                     if (err == null) {
                       if (mounted) setState(() => _signedIn = true);
                       _snack('Signed in — backing up now');
-                      final backupErr =
-                          await DriveBackupService.instance.backupNow();
+                      final backupErr = await DriveBackupService.instance
+                          .backupNow();
                       _snack(backupErr ?? 'Backup uploaded to Drive');
                     } else {
                       _snack(err);
@@ -617,8 +624,7 @@ class _DriveBackupTileState extends State<_DriveBackupTile> {
                 label: const Text('Restore'),
                 onPressed: () async {
                   setState(() => _busy = true);
-                  final payload =
-                      await DriveBackupService.instance.download();
+                  final payload = await DriveBackupService.instance.download();
                   if (payload == null) {
                     _snack('No backup found in Drive');
                   } else {
@@ -634,8 +640,10 @@ class _DriveBackupTileState extends State<_DriveBackupTile> {
             padding: const EdgeInsets.only(left: 16, bottom: 8),
             child: Align(
               alignment: Alignment.centerLeft,
-              child: Text(_status,
-                  style: Theme.of(context).textTheme.bodySmall),
+              child: Text(
+                _status,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
           ),
       ],
@@ -799,9 +807,11 @@ class _QuickRepliesEditorState extends State<_QuickRepliesEditor> {
           Row(
             children: [
               Expanded(
-                child: Text(_items[i],
-                    style: const TextStyle(fontSize: 13),
-                    overflow: TextOverflow.ellipsis),
+                child: Text(
+                  _items[i],
+                  style: const TextStyle(fontSize: 13),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
               IconButton(
                 icon: const Icon(Icons.close, size: 18),
@@ -824,10 +834,7 @@ class _QuickRepliesEditorState extends State<_QuickRepliesEditor> {
                 onSubmitted: (_) => _add(),
               ),
             ),
-            IconButton(
-              icon: const Icon(Icons.add),
-              onPressed: _add,
-            ),
+            IconButton(icon: const Icon(Icons.add), onPressed: _add),
           ],
         ),
       ],
@@ -898,7 +905,9 @@ class _BriefingSectionsState extends State<_BriefingSections> {
                   setState(() => _values[e.key] = v ?? true);
                   final prefs = await SharedPreferences.getInstance();
                   await prefs.setBool(
-                      BriefingData.sectionKeys[e.key]!, v ?? true);
+                    BriefingData.sectionKeys[e.key]!,
+                    v ?? true,
+                  );
                 },
               ),
             ),
@@ -945,7 +954,6 @@ class _EventAlertsTileState extends State<_EventAlertsTile> {
     );
   }
 }
-
 
 /// City input for the weather part of the briefing. Typing a city is
 /// deliberately permission-free: no GPS prompt, works with Open-Meteo's
@@ -994,6 +1002,219 @@ class _BriefingCityFieldState extends State<_BriefingCityField> {
           await prefs.remove('${BriefingData.cityKey}_lon');
         },
       ),
+    );
+  }
+}
+
+/// Routines — recurring automations Nova runs on a weekly schedule
+/// ("every weekday morning, summarize my calendar"). Taps land as user
+/// messages so the full agent tool loop chains through them.
+class _RoutinesEditor extends StatefulWidget {
+  const _RoutinesEditor();
+
+  @override
+  State<_RoutinesEditor> createState() => _RoutinesEditorState();
+}
+
+class _RoutinesEditorState extends State<_RoutinesEditor> {
+  List<Routine> _routines = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final routines = await RoutineService.all();
+    if (mounted) setState(() => _routines = routines);
+  }
+
+  Future<void> _save() async {
+    await RoutineService.saveAll(_routines);
+    await RoutineService.instance.scheduleAll();
+  }
+
+  static const _dayLabels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+  String _describe(Routine r) {
+    final hh = r.hour.toString().padLeft(2, '0');
+    final mm = r.minute.toString().padLeft(2, '0');
+    final days = r.weekdays.length == 7
+        ? 'every day'
+        : r.weekdays.map((d) => _dayLabels[d - 1]).join(' ');
+    return '$hh:$mm — $days';
+  }
+
+  Future<void> _add() async {
+    final result = await showDialog<Routine>(
+      context: context,
+      builder: (_) => const _RoutineDialog(),
+    );
+    if (result == null) return;
+    setState(() => _routines = [..._routines, result]);
+    await _save();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        for (final r in _routines)
+          ListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            title: Text(r.prompt, maxLines: 1, overflow: TextOverflow.ellipsis),
+            subtitle: Text(_describe(r)),
+            trailing: IconButton(
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () async {
+                setState(() => _routines.removeWhere((e) => e.id == r.id));
+                await _save();
+              },
+            ),
+          ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _routines.length >= 10 ? null : _add,
+            icon: const Icon(Icons.add, size: 18),
+            label: const Text('Add routine'),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _RoutineDialog extends StatefulWidget {
+  const _RoutineDialog();
+
+  @override
+  State<_RoutineDialog> createState() => _RoutineDialogState();
+}
+
+class _RoutineDialogState extends State<_RoutineDialog> {
+  final _prompt = TextEditingController();
+  TimeOfDay _time = const TimeOfDay(hour: 8, minute: 0);
+  final Set<int> _weekdays = {1, 2, 3, 4, 5};
+
+  @override
+  void dispose() {
+    _prompt.dispose();
+    super.dispose();
+  }
+
+  static const _dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('New routine'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _prompt,
+            autofocus: true,
+            decoration: const InputDecoration(
+              labelText: 'What should Nova do?',
+              hintText: 'e.g. Summarize my calendar for today',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 4,
+            children: [
+              for (var d = 1; d <= 7; d++)
+                FilterChip(
+                  label: Text(_dayLabels[d - 1]),
+                  selected: _weekdays.contains(d),
+                  onSelected: (v) => setState(
+                    () => v ? _weekdays.add(d) : _weekdays.remove(d),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: () async {
+              final t = await showTimePicker(
+                context: context,
+                initialTime: _time,
+              );
+              if (t != null) setState(() => _time = t);
+            },
+            icon: const Icon(Icons.schedule, size: 18),
+            label: Text('At ${_time.format(context)}'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            if (_prompt.text.trim().isEmpty || _weekdays.isEmpty) return;
+            Navigator.pop(
+              context,
+              Routine(
+                id: DateTime.now().millisecondsSinceEpoch.toString(),
+                prompt: _prompt.text.trim(),
+                hour: _time.hour,
+                minute: _time.minute,
+                weekdays: _weekdays.toList()..sort(),
+              ),
+            );
+          },
+          child: const Text('Add'),
+        ),
+      ],
+    );
+  }
+}
+
+/// Home address used by the navigate_to tool ("directions home").
+class _HomeAddressTile extends StatefulWidget {
+  const _HomeAddressTile();
+
+  @override
+  State<_HomeAddressTile> createState() => _HomeAddressTileState();
+}
+
+class _HomeAddressTileState extends State<_HomeAddressTile> {
+  final _controller = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      _controller.text = prefs.getString(NovaTools.homeAddressKey) ?? '';
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return TextField(
+      controller: _controller,
+      decoration: const InputDecoration(
+        labelText: 'Home address (for "directions home")',
+        border: OutlineInputBorder(),
+        prefixIcon: Icon(Icons.home_outlined),
+      ),
+      onChanged: (v) async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(NovaTools.homeAddressKey, v.trim());
+      },
     );
   }
 }

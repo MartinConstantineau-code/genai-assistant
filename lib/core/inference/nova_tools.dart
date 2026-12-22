@@ -6,7 +6,9 @@ import 'package:android_intent_plus/android_intent.dart';
 import 'package:battery_plus/battery_plus.dart';
 import 'package:flutter_contacts/flutter_contacts.dart' as contacts;
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:torch_light/torch_light.dart';
 
 import '../imagegen/image_gen_service.dart';
@@ -24,10 +26,7 @@ class NovaTools {
           'Get the current local date, time and weekday. Call this whenever '
           'the user asks about the time, date, day of week, or anything '
           'relative like "today", "tomorrow" or "in 3 days".',
-      parameters: {
-        'type': 'object',
-        'properties': <String, dynamic>{},
-      },
+      parameters: {'type': 'object', 'properties': <String, dynamic>{}},
     ),
     const Tool(
       name: 'calculate',
@@ -55,10 +54,7 @@ class NovaTools {
       parameters: {
         'type': 'object',
         'properties': {
-          'query': {
-            'type': 'string',
-            'description': 'The search query',
-          },
+          'query': {'type': 'string', 'description': 'The search query'},
         },
         'required': ['query'],
       },
@@ -88,10 +84,7 @@ class NovaTools {
       description:
           'Get the device battery level as a percentage and whether it is '
           'charging. Use when the user asks about battery or charge state.',
-      parameters: {
-        'type': 'object',
-        'properties': <String, dynamic>{},
-      },
+      parameters: {'type': 'object', 'properties': <String, dynamic>{}},
     ),
     const Tool(
       name: 'toggle_flashlight',
@@ -118,18 +111,9 @@ class NovaTools {
       parameters: {
         'type': 'object',
         'properties': {
-          'hour': {
-            'type': 'number',
-            'description': 'Hour of day, 0-23',
-          },
-          'minute': {
-            'type': 'number',
-            'description': 'Minute of hour, 0-59',
-          },
-          'label': {
-            'type': 'string',
-            'description': 'Optional alarm label',
-          },
+          'hour': {'type': 'number', 'description': 'Hour of day, 0-23'},
+          'minute': {'type': 'number', 'description': 'Minute of hour, 0-59'},
+          'label': {'type': 'string', 'description': 'Optional alarm label'},
         },
         'required': ['hour', 'minute'],
       },
@@ -143,10 +127,7 @@ class NovaTools {
       parameters: {
         'type': 'object',
         'properties': {
-          'title': {
-            'type': 'string',
-            'description': 'Event title',
-          },
+          'title': {'type': 'string', 'description': 'Event title'},
           'in_minutes': {
             'type': 'number',
             'description':
@@ -176,6 +157,30 @@ class NovaTools {
           },
         },
         'required': ['query'],
+      },
+    ),
+    const Tool(
+      name: 'where_am_i',
+      description:
+          'Get the user\'s current location: GPS coordinates and the nearest '
+          'place or address. Use when the user asks where they are.',
+      parameters: {'type': 'object', 'properties': {}},
+    ),
+    const Tool(
+      name: 'navigate_to',
+      description:
+          'Open turn-by-turn navigation to a destination in the device\'s '
+          'maps app. Use "home" as the destination to navigate to the '
+          'user\'s saved home address.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'destination': {
+            'type': 'string',
+            'description': 'Address or place name, or "home"',
+          },
+        },
+        'required': ['destination'],
       },
     ),
     const Tool(
@@ -209,8 +214,7 @@ class NovaTools {
         'properties': {
           'fact': {
             'type': 'string',
-            'description':
-                'One short factual sentence, e.g. "The user prefers metric units"',
+            'description': 'One short factual sentence, e.g. "The user prefers metric units"',
           },
         },
         'required': ['fact'],
@@ -243,8 +247,13 @@ class NovaTools {
       case 'get_current_datetime':
         final now = DateTime.now();
         const weekdays = [
-          'Monday', 'Tuesday', 'Wednesday', 'Thursday',
-          'Friday', 'Saturday', 'Sunday',
+          'Monday',
+          'Tuesday',
+          'Wednesday',
+          'Thursday',
+          'Friday',
+          'Saturday',
+          'Sunday',
         ];
         return {
           'date': now.toIso8601String().split('T').first,
@@ -270,6 +279,10 @@ class NovaTools {
           return {'error': 'need non-empty text and positive in_minutes'};
         }
         return ReminderService.instance.schedule(text, minutes);
+      case 'where_am_i':
+        return _whereAmI();
+      case 'navigate_to':
+        return _navigateTo((args['destination'] ?? '').toString());
       case 'get_battery_level':
         final battery = Battery();
         final level = await battery.batteryLevel;
@@ -293,8 +306,12 @@ class NovaTools {
       case 'set_alarm':
         final hour = (args['hour'] as num?)?.toInt();
         final minute = (args['minute'] as num?)?.toInt();
-        if (hour == null || minute == null || hour < 0 || hour > 23 ||
-            minute < 0 || minute > 59) {
+        if (hour == null ||
+            minute == null ||
+            hour < 0 ||
+            hour > 23 ||
+            minute < 0 ||
+            minute > 59) {
           return {'error': 'need valid hour (0-23) and minute (0-59)'};
         }
         if (!Platform.isAndroid) {
@@ -306,8 +323,8 @@ class NovaTools {
             arguments: {
               'android.intent.extra.alarm.HOUR': hour,
               'android.intent.extra.alarm.MINUTES': minute,
-              'android.intent.extra.alarm.MESSAGE':
-                  (args['label'] ?? '').toString(),
+              'android.intent.extra.alarm.MESSAGE': (args['label'] ?? '')
+                  .toString(),
               'android.intent.extra.alarm.SKIP_UI': false,
             },
           );
@@ -326,8 +343,7 @@ class NovaTools {
           return {'error': 'need non-empty title and positive in_minutes'};
         }
         final start = DateTime.now().add(Duration(minutes: minutes.round()));
-        final duration =
-            (args['duration_minutes'] as num?)?.toInt() ?? 60;
+        final duration = (args['duration_minutes'] as num?)?.toInt() ?? 60;
         try {
           final event = Event(
             title: title,
@@ -347,8 +363,9 @@ class NovaTools {
         final query = (args['query'] ?? '').toString().trim().toLowerCase();
         if (query.isEmpty) return {'error': 'empty query'};
         try {
-          final status = await contacts.FlutterContacts.permissions
-              .request(contacts.PermissionType.read);
+          final status = await contacts.FlutterContacts.permissions.request(
+            contacts.PermissionType.read,
+          );
           if (status != contacts.PermissionStatus.granted &&
               status != contacts.PermissionStatus.limited) {
             return {'error': 'contacts permission denied'};
@@ -357,16 +374,12 @@ class NovaTools {
             properties: {contacts.ContactProperty.phone},
           );
           final matches = all
-              .where(
-                (c) =>
-                    (c.displayName ?? '').toLowerCase().contains(query),
-              )
+              .where((c) => (c.displayName ?? '').toLowerCase().contains(query))
               .take(5)
               .map(
                 (c) => {
                   'name': c.displayName ?? '',
-                  'phones':
-                      c.phones.map((p) => p.number).take(2).toList(),
+                  'phones': c.phones.map((p) => p.number).take(2).toList(),
                 },
               )
               .toList();
@@ -380,8 +393,10 @@ class NovaTools {
         if (prompt.isEmpty) return {'error': 'empty prompt'};
         try {
           final path = await ImageGenService.generate(prompt);
-          return {'status': 'image generated and shown to the user',
-            'image_path': path};
+          return {
+            'status': 'image generated and shown to the user',
+            'image_path': path,
+          };
         } catch (e) {
           return {'error': 'image generation failed: $e'};
         }
@@ -402,6 +417,80 @@ class NovaTools {
   /// DuckDuckGo Lite endpoint — no API key, no account, free. Parsed with
   /// regex because the response is stable server-rendered HTML; a failure
   /// degrades to an error result rather than crashing the tool loop.
+  static const homeAddressKey = 'nova_home_address';
+
+  static Future<Map<String, dynamic>> _whereAmI() async {
+    try {
+      var perm = await Geolocator.checkPermission();
+      if (perm == LocationPermission.denied) {
+        perm = await Geolocator.requestPermission();
+      }
+      if (perm == LocationPermission.denied ||
+          perm == LocationPermission.deniedForever) {
+        return {'error': 'location permission not granted'};
+      }
+      final pos = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.low,
+          timeLimit: Duration(seconds: 8),
+        ),
+      );
+      final result = <String, dynamic>{
+        'latitude': double.parse(pos.latitude.toStringAsFixed(4)),
+        'longitude': double.parse(pos.longitude.toStringAsFixed(4)),
+      };
+      // Reverse geocode via OSM Nominatim — free, keyless. One best-effort
+      // request; coordinates alone are already a valid answer offline-ish.
+      try {
+        final res = await http
+            .get(
+              Uri.parse(
+                'https://nominatim.openstreetmap.org/reverse?format=jsonv2'
+                '&lat=${pos.latitude}&lon=${pos.longitude}&zoom=16',
+              ),
+              headers: {'User-Agent': 'NovaAssistant/1.0'},
+            )
+            .timeout(const Duration(seconds: 6));
+        if (res.statusCode == 200) {
+          final label = RegExp(r'"display_name"\s*:\s*"((?:[^"\\]|\\.)*)"')
+              .firstMatch(res.body)
+              ?.group(1);
+          if (label != null) result['place'] = label;
+        }
+      } catch (_) {}
+      return result;
+    } catch (e) {
+      return {'error': 'location unavailable: $e'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> _navigateTo(String destination) async {
+    if (!Platform.isAndroid) {
+      return {'error': 'navigation is only supported on Android'};
+    }
+    var dest = destination.trim();
+    if (dest.toLowerCase() == 'home') {
+      final prefs = await SharedPreferences.getInstance();
+      dest = prefs.getString(homeAddressKey) ?? '';
+      if (dest.isEmpty) {
+        return {
+          'error': 'no home address saved — the user can set one in Settings',
+        };
+      }
+    }
+    if (dest.isEmpty) return {'error': 'empty destination'};
+    try {
+      final intent = AndroidIntent(
+        action: 'android.intent.action.VIEW',
+        data: 'google.navigation:q=${Uri.encodeComponent(dest)}',
+      );
+      await intent.launch();
+      return {'status': 'navigation started', 'destination': dest};
+    } catch (e) {
+      return {'error': 'no maps app available'};
+    }
+  }
+
   static Future<Map<String, dynamic>> _webSearch(String query) async {
     if (query.trim().isEmpty) return {'error': 'empty query'};
     try {
@@ -433,8 +522,7 @@ class NovaTools {
     for (var i = 0; i < links.length && i < 4; i++) {
       results.add({
         'title': _stripHtml(links[i].group(3)!),
-        'snippet':
-            i < snippets.length ? _stripHtml(snippets[i].group(1)!) : '',
+        'snippet': i < snippets.length ? _stripHtml(snippets[i].group(1)!) : '',
         'url': Uri.decodeFull(links[i].group(2)!),
       });
     }
@@ -510,8 +598,8 @@ class _Parser {
       value = op == '*'
           ? value * rhs
           : op == '/'
-              ? value / rhs
-              : value % rhs;
+          ? value / rhs
+          : value % rhs;
     }
     return value;
   }

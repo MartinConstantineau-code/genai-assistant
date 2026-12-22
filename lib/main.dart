@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core/backup/auto_backup_service.dart';
 import 'core/briefing/briefing_data.dart';
 import 'core/notifications/reminder_service.dart';
+import 'core/routines/routine_service.dart';
 import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_screen.dart';
 import 'core/rag/rag_service.dart';
@@ -77,7 +78,7 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
       final factsBlock = facts.isEmpty
           ? ''
           : '\n\nFacts for today:\n$facts\nUse them naturally — do not '
-              'invent weather or events beyond these facts.';
+                'invent weather or events beyond these facts.';
       return 'It is morning. Give the user their morning briefing: '
           'greet them, say the date and day of the week, then cover each '
           'section that appears in the facts — weather, calendar events, '
@@ -93,6 +94,12 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
         // chat's topics through the context — start a clean one instead.
         await _chat.newConversation();
         _chat.generateSystem(await buildPrompt());
+      } else if ((r.payload ?? '').startsWith(RoutineService.payloadPrefix)) {
+        final prompt = r.payload!.substring(
+          RoutineService.payloadPrefix.length,
+        );
+        await _chat.newConversation();
+        _chat.send(prompt);
       }
     });
     // Re-arm the daily notification on every startup: force-stops and
@@ -109,12 +116,17 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
       if (prefs.getBool('nova_event_alerts') ?? true) {
         ReminderService.instance.scheduleEventAlerts();
       }
+      RoutineService.instance.scheduleAll();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final payload = await ReminderService.instance.launchPayload();
       if (payload == ReminderService.briefingPayload) {
         await _chat.newConversation();
         _chat.generateSystem(await buildPrompt());
+      } else if ((payload ?? '').startsWith(RoutineService.payloadPrefix)) {
+        final prompt = payload!.substring(RoutineService.payloadPrefix.length);
+        await _chat.newConversation();
+        _chat.send(prompt);
       }
     });
   }
@@ -129,8 +141,9 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
-        final voice =
-            await _widgetChannel.invokeMethod<bool>('consumeVoiceAutostart');
+        final voice = await _widgetChannel.invokeMethod<bool>(
+          'consumeVoiceAutostart',
+        );
         if (voice ?? false) _chat.triggerVoiceAutostart();
       } catch (_) {} // no channel off-Android
     });
