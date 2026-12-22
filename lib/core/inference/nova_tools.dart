@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'package:torch_light/torch_light.dart';
 
 import '../imagegen/image_gen_service.dart';
+import '../memory/memory_service.dart';
 import '../notifications/reminder_service.dart';
 
 /// Built-in tools Nova exposes to the on-device model. datetime, calculate
@@ -196,6 +197,41 @@ class NovaTools {
         'required': ['prompt'],
       },
     ),
+    const Tool(
+      name: 'remember',
+      description:
+          'Store a fact or preference about the user permanently, across '
+          'conversations. Use when the user says "remember that...", shares '
+          'a lasting preference, allergy, name, unit preference, or similar. '
+          'Not for temporary things.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'fact': {
+            'type': 'string',
+            'description':
+                'One short factual sentence, e.g. "The user prefers metric units"',
+          },
+        },
+        'required': ['fact'],
+      },
+    ),
+    const Tool(
+      name: 'forget',
+      description:
+          'Delete stored memories matching a query. Use when the user asks '
+          'to forget something.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'query': {
+            'type': 'string',
+            'description': 'Text to match against stored memories',
+          },
+        },
+        'required': ['query'],
+      },
+    ),
   ];
 
   /// Execute one tool call by name with decoded JSON arguments.
@@ -349,6 +385,15 @@ class NovaTools {
         } catch (e) {
           return {'error': 'image generation failed: $e'};
         }
+      case 'remember':
+        final fact = (args['fact'] ?? '').toString();
+        return {'status': await MemoryService.remember(fact)};
+      case 'forget':
+        return {
+          'status': await MemoryService.forget(
+            (args['query'] ?? '').toString(),
+          ),
+        };
       default:
         return {'error': 'unknown tool: $name'};
     }

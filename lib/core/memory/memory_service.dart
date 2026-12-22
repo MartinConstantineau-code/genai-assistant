@@ -1,0 +1,66 @@
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Persistent memory of user facts and preferences across chats.
+/// The model writes through the `remember`/`forget` tools; every prompt
+/// carries the current list so Nova actually uses them. Stored as a plain
+/// string list in SharedPreferences — small by design, user-visible in
+/// Settings later if needed.
+class MemoryService {
+  MemoryService._();
+
+  static const _key = 'nova_memories';
+  static const maxMemories = 50;
+
+  static List<String>? _cache;
+
+  static Future<List<String>> all() async {
+    await _load();
+    return _cache!;
+  }
+
+  /// Test hook: drop the cached list so the next read hits the (mocked)
+  /// preferences store again.
+  static void resetCacheForTest() => _cache = null;
+
+  static Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    _cache = prefs.getStringList(_key) ?? [];
+  }
+
+  static Future<String> remember(String fact) async {
+    final trimmed = fact.trim();
+    if (trimmed.isEmpty) return 'empty fact, not stored';
+    await _load();
+    if (_cache!.any((m) => m.toLowerCase() == trimmed.toLowerCase())) {
+      return 'already remembered';
+    }
+    if (_cache!.length >= maxMemories) {
+      return 'memory full (50 facts) — forget something first';
+    }
+    _cache!.add(trimmed);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_key, _cache!);
+    return 'remembered';
+  }
+
+  static Future<String> forget(String query) async {
+    await _load();
+    final q = query.trim().toLowerCase();
+    if (q.isEmpty) return 'empty query';
+    final before = _cache!.length;
+    _cache!.removeWhere((m) => m.toLowerCase().contains(q));
+    final removed = before - _cache!.length;
+    if (removed == 0) return 'no memory matches "$query"';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_key, _cache!);
+    return 'forgot $removed memor${removed == 1 ? 'y' : 'ies'}';
+  }
+
+  /// Formatted block for prompt injection, or empty when nothing is known.
+  static Future<String> promptBlock() async {
+    await _load();
+    if (_cache!.isEmpty) return '';
+    return 'Known facts about the user (use them naturally, do not recite '
+        'them):\n${_cache!.map((m) => '- $m').join('\n')}\n\n';
+  }
+}

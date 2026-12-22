@@ -1,5 +1,6 @@
 import 'dart:io';
 import '../../core/imagegen/image_gen_service.dart';
+import '../../core/memory/memory_service.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -169,6 +170,11 @@ class ChatController extends ChangeNotifier {
             '---\n${excerpts.join('\n---\n')}\n---\n\n'
             'Question: $trimmed';
       }
+    }
+
+    final memoryBlock = await MemoryService.promptBlock();
+    if (memoryBlock.isNotEmpty) {
+      effectivePrompt = '$memoryBlock$effectivePrompt';
     }
 
     if (!await _inference.isReady()) {

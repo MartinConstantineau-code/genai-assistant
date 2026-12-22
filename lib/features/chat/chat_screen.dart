@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../../core/imagegen/image_gen_service.dart';
 
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
@@ -207,6 +208,66 @@ class _ChatScreenState extends State<ChatScreen> {
                       ],
                     ),
                   ),
+                ValueListenableBuilder<int?>(
+                  valueListenable: ImageGenService.installProgress,
+                  builder: (context, progress, _) =>
+                      progress == null
+                          ? const SizedBox.shrink()
+                          : Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          'Downloading image model — $progress% (first use only)',
+                                          style: Theme.of(context)
+                                              .textTheme
+                                              .bodySmall,
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed: ImageGenService.cancel,
+                                        child: const Text('Cancel'),
+                                      ),
+                                    ],
+                                  ),
+                                  LinearProgressIndicator(
+                                    value: progress / 100,
+                                  ),
+                                ],
+                              ),
+                            ),
+                ),
+                ValueListenableBuilder<bool>(
+                  valueListenable: ImageGenService.busy,
+                  builder: (context, busy, _) => !busy
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.all(12),
+                          child: Row(
+                            children: [
+                              const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              const Expanded(
+                                child: Text('Generating image…'),
+                              ),
+                              TextButton(
+                                onPressed: ImageGenService.cancel,
+                                child: const Text('Cancel'),
+                              ),
+                            ],
+                          ),
+                        ),
+                ),
                 if (widget.controller.error != null)
                   MaterialBanner(
                     content: Text(

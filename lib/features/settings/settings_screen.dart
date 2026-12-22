@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import '../../core/imagegen/image_gen_service.dart';
 
 import '../models/model_manager_screen.dart';
 
@@ -164,6 +165,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           FilledButton(onPressed: _save, child: const Text('Save')),
           const SizedBox(height: 12),
           const Divider(),
+          const SizedBox(height: 16),
+          Text('Image generation',
+              style: Theme.of(context).textTheme.titleSmall),
+          const SizedBox(height: 8),
+          _ImageGenSettings(),
+          const SizedBox(height: 16),
           ListTile(
             leading: const Icon(Icons.storage),
             title: const Text('Manage downloaded models'),
@@ -180,6 +187,83 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+
+/// Size/quality pickers for on-device image generation. SD-Turbo is
+/// distilled for 1-step generation; more steps cost linear time for
+/// marginal refinement, and larger sizes cost quadratic memory/time.
+class _ImageGenSettings extends StatefulWidget {
+  @override
+  State<_ImageGenSettings> createState() => _ImageGenSettingsState();
+}
+
+class _ImageGenSettingsState extends State<_ImageGenSettings> {
+  int _size = 512;
+  int _steps = 1;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    ImageGenService.settings().then((v) {
+      if (!mounted) return;
+      setState(() {
+        _size = v.$1;
+        _steps = v.$2;
+        _loaded = true;
+      });
+    });
+  }
+
+  void _save() => ImageGenService.saveSettings(_size, _steps);
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded) return const SizedBox.shrink();
+    return Column(
+      children: [
+        DropdownButtonFormField<int>(
+          initialValue: _size,
+          decoration: const InputDecoration(
+            labelText: 'Image size',
+            border: OutlineInputBorder(),
+          ),
+          items: const [
+            DropdownMenuItem(value: 256, child: Text('256 px — fastest')),
+            DropdownMenuItem(value: 512, child: Text('512 px — balanced')),
+            DropdownMenuItem(
+              value: 768,
+              child: Text('768 px — slow, detailed'),
+            ),
+          ],
+          onChanged: (v) {
+            if (v == null) return;
+            setState(() => _size = v);
+            _save();
+          },
+        ),
+        const SizedBox(height: 10),
+        DropdownButtonFormField<int>(
+          initialValue: _steps,
+          decoration: const InputDecoration(
+            labelText: 'Sampling steps',
+            border: OutlineInputBorder(),
+          ),
+          items: const [
+            DropdownMenuItem(value: 1, child: Text('1 — turbo (recommended)')),
+            DropdownMenuItem(value: 2, child: Text('2 — slightly refined')),
+            DropdownMenuItem(value: 4, child: Text('4 — slow, marginal gain')),
+          ],
+          onChanged: (v) {
+            if (v == null) return;
+            setState(() => _steps = v);
+            _save();
+          },
+        ),
+      ],
     );
   }
 }

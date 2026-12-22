@@ -123,3 +123,9 @@ hooks:
         platforms:
           android: [llama_cpp, stable_diffusion]
           linux: [llama_cpp, stable_diffusion]
+      # Vulkan is dead weight on Android: llamadart refuses GPU image
+      # generation there and auto-selects CPU for chat. Dropping it saves
+      # ~25MB per APK. Linux keeps its defaults (GPU-capable).
+      llamadart_native_backends:
+        platforms:
+          android: [cpu]
