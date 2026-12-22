@@ -1,0 +1,650 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type {
+  ActiveView,
+  ChatMessage,
+  Conversation,
+  ConversationTemplate,
+  IndexedDocument,
+  MoodEntry,
+  NovaSettings,
+  WebSource,
+} from './types';
+import {
+  BUILTIN_TEMPLATES,
+  FOCUS_MODES,
+  buildSystemInstruction,
+} from './services/novaData';
+import {
+  formatRagContext,
+  indexDocumentText,
+  retrieveRelevantChunks,
+} from './services/rag';
+import {
+  computeJournalStreak,
+  exportAllBackup,
+  getDayKey,
+  importAllBackup,
+  loadAchievements,
+  loadConversations,
+  loadCustomTemplates,
+  loadDocuments,
+  loadJournalDays,
+  loadMemories,
+  loadMoods,
+  loadSettings,
+  loadTotalMessages,
+  saveAchievements,
+  saveConversations,
+  saveCustomTemplates,
+  saveDocuments,
+  saveJournalDays,
+  saveMemories,
+  saveMoods,
+  saveSettings,
+  saveTotalMessages,
+} from './services/storage';
+import { OnboardingScreen } from './components/OnboardingScreen';
+import { Sidebar } from './components/Sidebar';
+import { ChatView } from './components/ChatView';
+import { DocumentsView } from './components/DocumentsView';
+import { MemoriesView } from './components/MemoriesView';
+import { WellbeingView } from './components/WellbeingView';
+import { AchievementsView, StarredView } from './components/AchievementsView';
+import { SettingsView } from './components/SettingsView';
+
+function makeId(prefix = 'id'): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function createEmptyConversation(overrides?: Partial<Conversation>): Conversation {
+  const now = Date.now();
+  return {
+    id: makeId('conv'),
+    title: 'New chat',
+    createdAt: now,
+    updatedAt: now,
+    messages: [],
+    ...overrides,
+  };
+}
+
+function stripMarkdownForSpeech(text: string): string {
+  return text
+    .replace(/```[\s\S]*?```/g, ' code block ')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/[*_~#>]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function App() {
+  const [settings, setSettings] = useState<NovaSettings>(() => loadSettings());
+  const [conversations, setConversations] = useState<Conversation[]>(() => {
+    const loaded = loadConversations();
+    return loaded.length > 0 ? loaded : [createEmptyConversation()];
+  });
+  const [activeConvId, setActiveConvId] = useState<string>(() => {
+    const loaded = loadConversations();
+    return loaded[0]?.id ?? '';
+  });
+  const [documents, setDocuments] = useState<IndexedDocument[]>(() => loadDocuments());
+  const [memories, setMemories] = useState<string[]>(() => loadMemories());
+  const [moods, setMoods] = useState<MoodEntry[]>(() => loadMoods());
+  const [journalDays, setJournalDays] = useState<string[]>(() => loadJournalDays());
+  const [achievements, setAchievements] = useState<string[]>(() => loadAchievements());
+  const [customTemplates, setCustomTemplates] = useState<ConversationTemplate[]>(() =>
+    loadCustomTemplates()
+  );
+  const [totalMessages, setTotalMessages] = useState<number>(() => loadTotalMessages());
+
+  const [activeView, setActiveView] = useState<ActiveView>('chat');
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isSending, setIsSending] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // Ensure activeConvId always points to an existing conversation
+  useEffect(() => {
+    if (!conversations.some((c) => c.id === activeConvId)) {
+      setActiveConvId(conversations[0]?.id ?? '');
+    }
+  }, [conversations, activeConvId]);
+
+  // Persist state changes
+  useEffect(() => saveSettings(settings), [settings]);
+  useEffect(() => saveConversations(conversations), [conversations]);
+  useEffect(() => saveDocuments(documents), [documents]);
+  useEffect(() => saveMemories(memories), [memories]);
+  useEffect(() => saveMoods(moods), [moods]);
+  useEffect(() => saveJournalDays(journalDays), [journalDays]);
+  useEffect(() => saveAchievements(achievements), [achievements]);
+  useEffect(() => saveCustomTemplates(customTemplates), [customTemplates]);
+  useEffect(() => saveTotalMessages(totalMessages), [totalMessages]);
+
+  // Apply theme and accessibility text scaling
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('theme-dark', settings.darkMode);
+    root.classList.toggle('theme-high-contrast', settings.highContrast);
+    root.style.fontSize = `${Math.round(settings.textScale * 100)}%`;
+  }, [settings.darkMode, settings.highContrast, settings.textScale]);
+
+  const showToast = useCallback((message: string) => {
+    setToast(message);
+    window.setTimeout(() => {
+      setToast((prev) => (prev === message ? null : prev));
+    }, 3200);
+  }, []);
+
+  const unlockAchievement = useCallback(
+    (id: string) => {
+      setAchievements((prev) => {
+        if (prev.includes(id)) return prev;
+        return [...prev, id];
+      });
+    },
+    []
+  );
+
+  const speakText = useCallback((text: string) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    window.speechSynthesis.cancel();
+    const cleaned = stripMarkdownForSpeech(text);
+    if (!cleaned) return;
+    const utterance = new SpeechSynthesisUtterance(cleaned);
+    window.speechSynthesis.speak(utterance);
+  }, []);
+
+  const activeConversation = useMemo(
+    () => conversations.find((c) => c.id === activeConvId) ?? conversations[0],
+    [conversations, activeConvId]
+  );
+
+  const activeFocusMode = useMemo(
+    () => FOCUS_MODES.find((m) => m.id === settings.focusModeId) ?? FOCUS_MODES[0],
+    [settings.focusModeId]
+  );
+
+  const allTemplates = useMemo(
+    () => [...BUILTIN_TEMPLATES, ...customTemplates],
+    [customTemplates]
+  );
+
+  const starredCount = useMemo(
+    () =>
+      conversations.reduce(
+        (sum, c) => sum + c.messages.filter((m) => m.starred).length,
+        0
+      ),
+    [conversations]
+  );
+
+  const updateSettings = useCallback((patch: Partial<NovaSettings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      if (!next.speakReplies && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
+      return next;
+    });
+  }, []);
+
+  const handleNewConversation = useCallback(() => {
+    const conv = createEmptyConversation();
+    setConversations((prev) => [conv, ...prev]);
+    setActiveConvId(conv.id);
+    setActiveView('chat');
+  }, []);
+
+  const handleDeleteConversation = useCallback((id: string) => {
+    setConversations((prev) => {
+      const next = prev.filter((c) => c.id !== id);
+      return next.length > 0 ? next : [createEmptyConversation()];
+    });
+  }, []);
+
+  const handleRenameConversation = useCallback((id: string, title: string) => {
+    setConversations((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, title, updatedAt: Date.now() } : c))
+    );
+  }, []);
+
+  const handleStartTemplate = useCallback((template: ConversationTemplate) => {
+    const conv = createEmptyConversation({
+      title: `${template.emoji} ${template.name}`,
+      instructions: template.instructions,
+      templateId: template.id,
+    });
+    setConversations((prev) => [conv, ...prev]);
+    setActiveConvId(conv.id);
+    setActiveView('chat');
+  }, []);
+
+  const handleAddMemory = useCallback(
+    (fact: string) => {
+      const trimmed = fact.trim();
+      if (!trimmed) return;
+      setMemories((prev) => {
+        if (prev.some((m) => m.toLowerCase() === trimmed.toLowerCase())) return prev;
+        if (prev.length >= 50) return prev;
+        const next = [...prev, trimmed];
+        if (next.length >= 10) unlockAchievement('memory_10');
+        return next;
+      });
+    },
+    [unlockAchievement]
+  );
+
+  const handleForgetMemoryQuery = useCallback((query: string) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return;
+    setMemories((prev) => prev.filter((m) => !m.toLowerCase().includes(q)));
+  }, []);
+
+  const handleLogMood = useCallback(
+    (mood: number, note: string) => {
+      const entry: MoodEntry = {
+        id: makeId('mood'),
+        at: Date.now(),
+        mood: Math.max(1, Math.min(5, Math.round(mood))),
+        note: note.slice(0, 140),
+      };
+      setMoods((prev) => [...prev, entry]);
+      unlockAchievement('mood_first');
+      showToast(`Mood logged (${entry.mood}/5)`);
+    },
+    [unlockAchievement, showToast]
+  );
+
+  const handleImportDocument = useCallback(
+    (name: string, content: string, sizeBytes?: number) => {
+      const indexed = indexDocumentText(name, content, sizeBytes);
+      setDocuments((prev) => {
+        const withoutDup = prev.filter((d) => d.name !== name);
+        return [indexed, ...withoutDup];
+      });
+      if (indexed.chunks.length > 0) {
+        unlockAchievement('doc_first');
+      }
+    },
+    [unlockAchievement]
+  );
+
+  const handleDeleteDocument = useCallback((name: string) => {
+    setDocuments((prev) => prev.filter((d) => d.name !== name));
+  }, []);
+
+  const handleToggleStar = useCallback((conversationId: string, messageId: string) => {
+    setConversations((prev) =>
+      prev.map((c) => {
+        if (c.id !== conversationId) return c;
+        return {
+          ...c,
+          messages: c.messages.map((m) =>
+            m.id === messageId ? { ...m, starred: !m.starred } : m
+          ),
+        };
+      })
+    );
+  }, []);
+
+  const handleSendMessage = useCallback(
+    async (text: string, imageDataUrl?: string) => {
+      if (!activeConversation || isSending) return;
+      const convId = activeConversation.id;
+
+      const userMsg: ChatMessage = {
+        id: makeId('msg'),
+        role: 'user',
+        text: text || 'Shared a photo',
+        createdAt: Date.now(),
+        imageDataUrl,
+      };
+
+      const isFirstMessage = activeConversation.messages.length === 0;
+      const autoTitle =
+        isFirstMessage && activeConversation.title === 'New chat'
+          ? (text || 'Photo chat').slice(0, 40)
+          : activeConversation.title;
+
+      // Update UI immediately with user's message
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === convId
+            ? {
+                ...c,
+                title: autoTitle,
+                updatedAt: Date.now(),
+                messages: [...c.messages, userMsg],
+              }
+            : c
+        )
+      );
+
+      // Achievements & journaling streak checks
+      setTotalMessages((prev) => {
+        const next = prev + 1;
+        if (next >= 1) unlockAchievement('first_chat');
+        if (next >= 100) unlockAchievement('chat_100');
+        if (next >= 1000) unlockAchievement('chat_1000');
+        return next;
+      });
+
+      if (imageDataUrl) {
+        unlockAchievement('vision_first');
+      }
+
+      if (activeConversation.templateId === 'daily_journal') {
+        const today = getDayKey();
+        setJournalDays((prev) => {
+          if (prev.includes(today)) return prev;
+          const next = [...prev, today];
+          const streak = computeJournalStreak(next);
+          if (streak >= 3) unlockAchievement('streak_3');
+          if (streak >= 7) unlockAchievement('streak_7');
+          if (streak >= 30) unlockAchievement('streak_30');
+          return next;
+        });
+      }
+
+      // Retrieve relevant document chunks locally for RAG citations
+      const ragHits = text ? retrieveRelevantChunks(text, documents, 3) : [];
+      const ragContext = formatRagContext(ragHits);
+      const docSources = Array.from(new Set(ragHits.map((h) => h.document)));
+
+      const systemInstruction = buildSystemInstruction({
+        assistantName: settings.assistantName,
+        tone: settings.tone,
+        focusModeId: settings.focusModeId,
+        memories,
+        conversationInstructions: activeConversation.instructions,
+      });
+
+      setIsSending(true);
+      try {
+        const response = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: text,
+            imageDataUrl,
+            history: activeConversation.messages.map((m) => ({
+              role: m.role,
+              text: m.text,
+              imageDataUrl: m.imageDataUrl,
+            })),
+            systemInstruction,
+            ragContext,
+            webSearch: settings.webSearch,
+            disabledTools: activeFocusMode.disabledTools,
+            clientTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          }),
+        });
+
+        const data = (await response.json()) as {
+          text?: string;
+          error?: string;
+          actions?: Array<{
+            type: 'remember' | 'forget' | 'log_mood';
+            fact?: string;
+            query?: string;
+            mood?: number;
+            note?: string;
+          }>;
+          toolsUsed?: string[];
+          webSources?: WebSource[];
+        };
+
+        if (!response.ok) {
+          throw new Error(data.error || `Request failed (${response.status})`);
+        }
+
+        // Apply Nova tool actions returned from the server
+        for (const action of data.actions ?? []) {
+          if (action.type === 'remember' && action.fact) {
+            handleAddMemory(action.fact);
+            showToast(`Remembered: "${action.fact}"`);
+          } else if (action.type === 'forget' && action.query) {
+            handleForgetMemoryQuery(action.query);
+            showToast(`Forgot memories matching "${action.query}"`);
+          } else if (action.type === 'log_mood' && typeof action.mood === 'number') {
+            handleLogMood(action.mood, action.note ?? '');
+          }
+        }
+
+        const assistantText = data.text ?? 'Done.';
+        const assistantMsg: ChatMessage = {
+          id: makeId('msg'),
+          role: 'assistant',
+          text: assistantText,
+          createdAt: Date.now(),
+          sources: docSources.length > 0 ? docSources : undefined,
+          webSources: data.webSources && data.webSources.length > 0 ? data.webSources : undefined,
+          toolsUsed: data.toolsUsed && data.toolsUsed.length > 0 ? data.toolsUsed : undefined,
+        };
+
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === convId
+              ? { ...c, updatedAt: Date.now(), messages: [...c.messages, assistantMsg] }
+              : c
+          )
+        );
+
+        if (settings.speakReplies) {
+          speakText(assistantText);
+        }
+      } catch (err) {
+        const errorText =
+          err instanceof Error ? err.message : 'Something went wrong reaching Nova.';
+        const errorMsg: ChatMessage = {
+          id: makeId('msg'),
+          role: 'assistant',
+          text: errorText,
+          createdAt: Date.now(),
+          error: true,
+        };
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === convId
+              ? { ...c, updatedAt: Date.now(), messages: [...c.messages, errorMsg] }
+              : c
+          )
+        );
+      } finally {
+        setIsSending(false);
+      }
+    },
+    [
+      activeConversation,
+      isSending,
+      documents,
+      settings,
+      memories,
+      activeFocusMode.disabledTools,
+      unlockAchievement,
+      handleAddMemory,
+      handleForgetMemoryQuery,
+      handleLogMood,
+      showToast,
+      speakText,
+    ]
+  );
+
+  const handleExportBackup = useCallback(() => {
+    const json = exportAllBackup();
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `nova-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, []);
+
+  const handleImportBackup = useCallback((jsonText: string) => {
+    const ok = importAllBackup(jsonText);
+    if (ok) {
+      setSettings(loadSettings());
+      const convs = loadConversations();
+      setConversations(convs.length > 0 ? convs : [createEmptyConversation()]);
+      setDocuments(loadDocuments());
+      setMemories(loadMemories());
+      setMoods(loadMoods());
+      setJournalDays(loadJournalDays());
+      setAchievements(loadAchievements());
+      setCustomTemplates(loadCustomTemplates());
+      setTotalMessages(loadTotalMessages());
+    }
+    return ok;
+  }, []);
+
+  if (!settings.onboardingDone) {
+    return (
+      <OnboardingScreen
+        onDone={() => updateSettings({ onboardingDone: true })}
+      />
+    );
+  }
+
+  return (
+    <div
+      className="h-screen w-screen overflow-hidden flex"
+      style={{ backgroundColor: 'var(--nova-bg)', color: 'var(--nova-text)' }}
+    >
+      <Sidebar
+        assistantName={settings.assistantName || 'Nova'}
+        conversations={conversations}
+        activeConversationId={activeConversation?.id ?? ''}
+        activeView={activeView}
+        templates={allTemplates}
+        documentsCount={documents.length}
+        memoriesCount={memories.length}
+        starredCount={starredCount}
+        isOpenMobile={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        onSelectConversation={(id) => {
+          setActiveConvId(id);
+          setActiveView('chat');
+        }}
+        onNewConversation={handleNewConversation}
+        onDeleteConversation={handleDeleteConversation}
+        onStartTemplate={handleStartTemplate}
+        onNavigate={(view) => setActiveView(view)}
+      />
+
+      <main className="flex-1 flex flex-col h-full min-w-0 relative">
+        {activeView === 'chat' && activeConversation && (
+          <ChatView
+            conversation={activeConversation}
+            settings={settings}
+            focusMode={activeFocusMode}
+            isSending={isSending}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onToggleSpeak={() => updateSettings({ speakReplies: !settings.speakReplies })}
+            onToggleWebSearch={() => updateSettings({ webSearch: !settings.webSearch })}
+            onOpenSettings={() => setActiveView('settings')}
+            onNewConversation={handleNewConversation}
+            onRenameConversation={handleRenameConversation}
+            onSendMessage={handleSendMessage}
+            onToggleStar={(msgId) => handleToggleStar(activeConversation.id, msgId)}
+            onSpeakText={speakText}
+            onVoiceUsed={() => unlockAchievement('voice_first')}
+          />
+        )}
+
+        {activeView === 'documents' && (
+          <DocumentsView
+            documents={documents}
+            onBack={() => setActiveView('chat')}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onImportDocument={handleImportDocument}
+            onDeleteDocument={handleDeleteDocument}
+          />
+        )}
+
+        {activeView === 'memories' && (
+          <MemoriesView
+            assistantName={settings.assistantName || 'Nova'}
+            memories={memories}
+            onBack={() => setActiveView('chat')}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onAddMemory={handleAddMemory}
+            onRemoveMemory={(idx) =>
+              setMemories((prev) => prev.filter((_, i) => i !== idx))
+            }
+            onClearAll={() => setMemories([])}
+          />
+        )}
+
+        {activeView === 'wellbeing' && (
+          <WellbeingView
+            moods={moods}
+            journalDays={journalDays}
+            onBack={() => setActiveView('chat')}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onLogMood={handleLogMood}
+            onStartJournal={() => handleStartTemplate(BUILTIN_TEMPLATES[0])}
+          />
+        )}
+
+        {activeView === 'achievements' && (
+          <AchievementsView
+            unlockedIds={achievements}
+            onBack={() => setActiveView('chat')}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+          />
+        )}
+
+        {activeView === 'starred' && (
+          <StarredView
+            conversations={conversations}
+            onBack={() => setActiveView('chat')}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onOpenConversation={(id) => {
+              setActiveConvId(id);
+              setActiveView('chat');
+            }}
+            onUnstar={handleToggleStar}
+          />
+        )}
+
+        {activeView === 'settings' && (
+          <SettingsView
+            settings={settings}
+            customTemplates={customTemplates}
+            stats={{
+              conversations: conversations.length,
+              messages: totalMessages,
+              documents: documents.length,
+              memories: memories.length,
+            }}
+            onBack={() => setActiveView('chat')}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onUpdateSettings={updateSettings}
+            onAddCustomTemplate={(tpl) =>
+              setCustomTemplates((prev) => [...prev, tpl])
+            }
+            onDeleteCustomTemplate={(id) =>
+              setCustomTemplates((prev) => prev.filter((t) => t.id !== id))
+            }
+            onExportBackup={handleExportBackup}
+            onImportBackup={handleImportBackup}
+          />
+        )}
+
+        {toast && (
+          <div
+            className="fixed bottom-20 right-5 z-50 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium text-white"
+            style={{ backgroundColor: 'var(--nova-primary)' }}
+          >
+            {toast}
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
+
+export default App;

@@ -1,0 +1,124 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --nova-bg: #f4fbf8;
+    --nova-bar: #dce5e1;
+    --nova-surface: #ffffff;
+    --nova-surface-alt: #eaf1ee;
+    --nova-border: #c9d5d0;
+    --nova-text: #161d1b;
+    --nova-muted: #4b5c57;
+    --nova-primary: #006a60;
+    --nova-primary-hover: #00554d;
+    --nova-primary-container: #9ef2e0;
+    --nova-on-primary-container: #00201c;
+    --nova-assistant-bubble: #e1e5e3;
+    --nova-assistant-text: #181d1b;
+  }
+
+  .theme-dark {
+    --nova-bg: #0f1513;
+    --nova-bar: #19211f;
+    --nova-surface: #161d1b;
+    --nova-surface-alt: #1f2926;
+    --nova-border: #2c3834;
+    --nova-text: #e0e8e5;
+    --nova-muted: #98aba5;
+    --nova-primary: #53dbc9;
+    --nova-primary-hover: #70e5d5;
+    --nova-primary-container: #005048;
+    --nova-on-primary-container: #9ef2e0;
+    --nova-assistant-bubble: #232d2a;
+    --nova-assistant-text: #e0e8e5;
+  }
+
+  .theme-high-contrast {
+    --nova-bg: #ffffff;
+    --nova-bar: #e6f2ef;
+    --nova-surface: #ffffff;
+    --nova-surface-alt: #f0f5f3;
+    --nova-border: #004d45;
+    --nova-text: #000000;
+    --nova-muted: #1f2926;
+    --nova-primary: #004d45;
+    --nova-primary-hover: #00332e;
+    --nova-primary-container: #b5f8ea;
+    --nova-on-primary-container: #000000;
+    --nova-assistant-bubble: #e8ecea;
+    --nova-assistant-text: #000000;
+  }
+
+  .theme-dark.theme-high-contrast {
+    --nova-bg: #000000;
+    --nova-bar: #0d1412;
+    --nova-surface: #0a0f0e;
+    --nova-surface-alt: #141f1c;
+    --nova-border: #6ff7e3;
+    --nova-text: #ffffff;
+    --nova-muted: #d2e4de;
+    --nova-primary: #6ff7e3;
+    --nova-primary-hover: #9ef2e0;
+    --nova-primary-container: #00473f;
+    --nova-on-primary-container: #ffffff;
+    --nova-assistant-bubble: #1b2421;
+    --nova-assistant-text: #ffffff;
+  }
+
+  body {
+    background-color: var(--nova-bg);
+    color: var(--nova-text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    margin: 0;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+.nova-markdown p {
+  margin: 0.35em 0;
+}
+
+.nova-markdown p:first-child {
+  margin-top: 0;
+}
+
+.nova-markdown p:last-child {
+  margin-bottom: 0;
+}
+
+.nova-markdown ul,
+.nova-markdown ol {
+  margin: 0.4em 0;
+  padding-left: 1.35em;
+}
+
+.nova-markdown ul {
+  list-style-type: disc;
+}
+
+.nova-markdown ol {
+  list-style-type: decimal;
+}
+
+.nova-markdown pre {
+  background: rgba(0, 0, 0, 0.08);
+  padding: 0.65rem 0.75rem;
+  border-radius: 0.65rem;
+  overflow-x: auto;
+  font-size: 0.875em;
+  margin: 0.5rem 0;
+}
+
+.theme-dark .nova-markdown pre {
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.nova-markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.nova-markdown a {
+  color: var(--nova-primary);
+  text-decoration: underline;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Nova — Personal GenAI Assistant",
+  "description": "Personal GenAI assistant with document Q&A citations, persistent memory, voice conversations, templates, focus modes, and wellbeing tracking.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

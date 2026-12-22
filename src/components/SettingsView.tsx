@@ -1,0 +1,513 @@
+import React, { useRef, useState } from 'react';
+import { ArrowLeft, Download, Menu, Plus, Trash2, Upload } from 'lucide-react';
+import { FOCUS_MODES, PERSONALITY_TONES } from '../services/novaData';
+import type { ConversationTemplate, NovaSettings, PersonalityTone } from '../types';
+
+interface SettingsViewProps {
+  settings: NovaSettings;
+  customTemplates: ConversationTemplate[];
+  stats: {
+    conversations: number;
+    messages: number;
+    documents: number;
+    memories: number;
+  };
+  onBack: () => void;
+  onOpenMobileMenu: () => void;
+  onUpdateSettings: (patch: Partial<NovaSettings>) => void;
+  onAddCustomTemplate: (template: ConversationTemplate) => void;
+  onDeleteCustomTemplate: (id: string) => void;
+  onExportBackup: () => void;
+  onImportBackup: (jsonText: string) => boolean;
+}
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  settings,
+  customTemplates,
+  stats,
+  onBack,
+  onOpenMobileMenu,
+  onUpdateSettings,
+  onAddCustomTemplate,
+  onDeleteCustomTemplate,
+  onExportBackup,
+  onImportBackup,
+}) => {
+  const [newQuickReply, setNewQuickReply] = useState('');
+  const [tplName, setTplName] = useState('');
+  const [tplEmoji, setTplEmoji] = useState('📝');
+  const [tplInstructions, setTplInstructions] = useState('');
+  const [backupMessage, setBackupMessage] = useState<string | null>(null);
+  const importRef = useRef<HTMLInputElement>(null);
+
+  const handleAddQuickReply = (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = newQuickReply.trim();
+    if (!text) return;
+    onUpdateSettings({ quickReplies: [...settings.quickReplies, text] });
+    setNewQuickReply('');
+  };
+
+  const handleRemoveQuickReply = (index: number) => {
+    onUpdateSettings({
+      quickReplies: settings.quickReplies.filter((_, i) => i !== index),
+    });
+  };
+
+  const handleCreateTemplate = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tplName.trim() || !tplInstructions.trim()) return;
+    onAddCustomTemplate({
+      id: `custom_${Date.now()}`,
+      name: tplName.trim(),
+      emoji: tplEmoji.trim() || '📝',
+      instructions: tplInstructions.trim(),
+      custom: true,
+    });
+    setTplName('');
+    setTplEmoji('📝');
+    setTplInstructions('');
+  };
+
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    const ok = onImportBackup(text);
+    setBackupMessage(ok ? 'Backup restored successfully.' : 'Invalid backup JSON file.');
+    e.target.value = '';
+  };
+
+  return (
+    <div className="flex-1 flex flex-col h-full min-w-0">
+      <header
+        className="h-14 px-3 sm:px-4 flex items-center gap-2 border-b shrink-0"
+        style={{
+          backgroundColor: 'var(--nova-bar)',
+          borderColor: 'var(--nova-border)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={onOpenMobileMenu}
+          className="p-2 rounded-full lg:hidden cursor-pointer"
+          style={{ color: 'var(--nova-text)' }}
+        >
+          <Menu className="w-5 h-5" />
+        </button>
+        <button
+          type="button"
+          onClick={onBack}
+          title="Back to chat"
+          className="p-2 rounded-full cursor-pointer"
+          style={{ color: 'var(--nova-text)' }}
+        >
+          <ArrowLeft className="w-5 h-5" />
+        </button>
+        <h1 className="text-lg font-medium">Settings</h1>
+      </header>
+
+      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+        <div className="max-w-2xl mx-auto space-y-6 pb-8">
+          {/* Personality */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-4"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+          >
+            <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--nova-primary)' }}>
+              Personality
+            </h2>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium" style={{ color: 'var(--nova-muted)' }}>
+                Assistant name
+              </label>
+              <input
+                type="text"
+                value={settings.assistantName}
+                onChange={(e) => onUpdateSettings({ assistantName: e.target.value })}
+                placeholder="Nova"
+                className="w-full px-3.5 py-2 rounded-xl border text-sm outline-none"
+                style={{
+                  backgroundColor: 'var(--nova-bg)',
+                  borderColor: 'var(--nova-border)',
+                  color: 'var(--nova-text)',
+                }}
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-medium" style={{ color: 'var(--nova-muted)' }}>
+                Reply tone
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(Object.keys(PERSONALITY_TONES) as PersonalityTone[]).map((toneKey) => {
+                  const info = PERSONALITY_TONES[toneKey];
+                  const active = settings.tone === toneKey;
+                  return (
+                    <button
+                      key={toneKey}
+                      type="button"
+                      onClick={() => onUpdateSettings({ tone: toneKey })}
+                      className="p-3 rounded-xl border text-left transition-colors cursor-pointer"
+                      style={{
+                        backgroundColor: active ? 'var(--nova-primary-container)' : 'var(--nova-bg)',
+                        borderColor: active ? 'var(--nova-primary)' : 'var(--nova-border)',
+                        color: active ? 'var(--nova-on-primary-container)' : 'var(--nova-text)',
+                      }}
+                    >
+                      <div className="text-sm font-medium">{info.label}</div>
+                      <div className="text-xs opacity-80">{info.description}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+
+          {/* Focus Mode */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-3"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+          >
+            <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--nova-primary)' }}>
+              Focus mode
+            </h2>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {FOCUS_MODES.map((mode) => {
+                const active = settings.focusModeId === mode.id;
+                return (
+                  <button
+                    key={mode.id}
+                    type="button"
+                    onClick={() => onUpdateSettings({ focusModeId: mode.id })}
+                    className="px-3 py-2.5 rounded-xl border text-left flex items-center gap-2 text-sm transition-colors cursor-pointer"
+                    style={{
+                      backgroundColor: active ? 'var(--nova-primary-container)' : 'var(--nova-bg)',
+                      borderColor: active ? 'var(--nova-primary)' : 'var(--nova-border)',
+                      color: active ? 'var(--nova-on-primary-container)' : 'var(--nova-text)',
+                    }}
+                  >
+                    <span>{mode.emoji}</span>
+                    <span className="font-medium truncate">{mode.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Voice, Search & Accessibility */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-4"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+          >
+            <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--nova-primary)' }}>
+              Voice &amp; Accessibility
+            </h2>
+
+            <label className="flex items-center justify-between gap-4 cursor-pointer">
+              <div>
+                <div className="text-sm font-medium">Speak replies aloud</div>
+                <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>
+                  Automatically read assistant messages using browser speech synthesis
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.speakReplies}
+                onChange={(e) => onUpdateSettings({ speakReplies: e.target.checked })}
+                className="w-4 h-4 accent-[#006a60]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-4 cursor-pointer">
+              <div>
+                <div className="text-sm font-medium">Web search grounding</div>
+                <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>
+                  Allow Nova to search live web results when answering questions
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.webSearch}
+                onChange={(e) => onUpdateSettings({ webSearch: e.target.checked })}
+                className="w-4 h-4 accent-[#006a60]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-4 cursor-pointer">
+              <div>
+                <div className="text-sm font-medium">Dark theme</div>
+                <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>
+                  Switch to Nova dark surface palette
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.darkMode}
+                onChange={(e) => onUpdateSettings({ darkMode: e.target.checked })}
+                className="w-4 h-4 accent-[#006a60]"
+              />
+            </label>
+
+            <label className="flex items-center justify-between gap-4 cursor-pointer">
+              <div>
+                <div className="text-sm font-medium">High contrast</div>
+                <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>
+                  Stronger borders and maximum text contrast
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.highContrast}
+                onChange={(e) => onUpdateSettings({ highContrast: e.target.checked })}
+                className="w-4 h-4 accent-[#006a60]"
+              />
+            </label>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-sm">
+                <span className="font-medium">Text size</span>
+                <span className="text-xs" style={{ color: 'var(--nova-muted)' }}>
+                  {Math.round(settings.textScale * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0.85}
+                max={1.4}
+                step={0.05}
+                value={settings.textScale}
+                onChange={(e) => onUpdateSettings({ textScale: Number(e.target.value) })}
+                className="w-full accent-[#006a60]"
+              />
+            </div>
+          </section>
+
+          {/* Quick replies */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-3"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+          >
+            <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--nova-primary)' }}>
+              Quick replies
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              {settings.quickReplies.map((qr, idx) => (
+                <span
+                  key={`${qr}-${idx}`}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs border"
+                  style={{
+                    backgroundColor: 'var(--nova-bg)',
+                    borderColor: 'var(--nova-border)',
+                  }}
+                >
+                  <span>{qr}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveQuickReply(idx)}
+                    className="hover:text-red-600 cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
+            </div>
+            <form onSubmit={handleAddQuickReply} className="flex gap-2">
+              <input
+                type="text"
+                value={newQuickReply}
+                onChange={(e) => setNewQuickReply(e.target.value)}
+                placeholder="Add a starter prompt..."
+                className="flex-1 px-3 py-2 rounded-xl border text-sm outline-none"
+                style={{
+                  backgroundColor: 'var(--nova-bg)',
+                  borderColor: 'var(--nova-border)',
+                  color: 'var(--nova-text)',
+                }}
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-full text-sm font-medium text-white cursor-pointer"
+                style={{ backgroundColor: 'var(--nova-primary)' }}
+              >
+                Add
+              </button>
+            </form>
+          </section>
+
+          {/* Custom templates */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-3"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+          >
+            <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--nova-primary)' }}>
+              Custom templates
+            </h2>
+            {customTemplates.length > 0 && (
+              <div className="space-y-1.5">
+                {customTemplates.map((tpl) => (
+                  <div
+                    key={tpl.id}
+                    className="px-3 py-2 rounded-xl border flex items-center gap-2 text-sm"
+                    style={{
+                      backgroundColor: 'var(--nova-bg)',
+                      borderColor: 'var(--nova-border)',
+                    }}
+                  >
+                    <span>{tpl.emoji}</span>
+                    <span className="font-medium flex-1 truncate">{tpl.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteCustomTemplate(tpl.id)}
+                      className="p-1 hover:text-red-600 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <form onSubmit={handleCreateTemplate} className="space-y-2">
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={tplEmoji}
+                  onChange={(e) => setTplEmoji(e.target.value)}
+                  className="w-14 px-2 py-2 rounded-xl border text-center text-sm outline-none"
+                  style={{
+                    backgroundColor: 'var(--nova-bg)',
+                    borderColor: 'var(--nova-border)',
+                    color: 'var(--nova-text)',
+                  }}
+                />
+                <input
+                  type="text"
+                  value={tplName}
+                  onChange={(e) => setTplName(e.target.value)}
+                  placeholder="Template name (e.g. Code review)"
+                  className="flex-1 px-3 py-2 rounded-xl border text-sm outline-none"
+                  style={{
+                    backgroundColor: 'var(--nova-bg)',
+                    borderColor: 'var(--nova-border)',
+                    color: 'var(--nova-text)',
+                  }}
+                />
+              </div>
+              <textarea
+                rows={2}
+                value={tplInstructions}
+                onChange={(e) => setTplInstructions(e.target.value)}
+                placeholder="Instructions pinned to conversations started from this template..."
+                className="w-full px-3 py-2 rounded-xl border text-sm outline-none"
+                style={{
+                  backgroundColor: 'var(--nova-bg)',
+                  borderColor: 'var(--nova-border)',
+                  color: 'var(--nova-text)',
+                }}
+              />
+              <button
+                type="submit"
+                className="px-4 py-2 rounded-full text-sm font-medium text-white inline-flex items-center gap-1.5 cursor-pointer"
+                style={{ backgroundColor: 'var(--nova-primary)' }}
+              >
+                <Plus className="w-4 h-4" />
+                <span>Create template</span>
+              </button>
+            </form>
+          </section>
+
+          {/* Usage & Backup */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-4"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+          >
+            <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--nova-primary)' }}>
+              Usage &amp; Backup
+            </h2>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+              <div className="p-2.5 rounded-xl" style={{ backgroundColor: 'var(--nova-bg)' }}>
+                <div className="text-lg font-semibold">{stats.conversations}</div>
+                <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>Chats</div>
+              </div>
+              <div className="p-2.5 rounded-xl" style={{ backgroundColor: 'var(--nova-bg)' }}>
+                <div className="text-lg font-semibold">{stats.messages}</div>
+                <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>Messages</div>
+              </div>
+              <div className="p-2.5 rounded-xl" style={{ backgroundColor: 'var(--nova-bg)' }}>
+                <div className="text-lg font-semibold">{stats.documents}</div>
+                <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>Docs</div>
+              </div>
+              <div className="p-2.5 rounded-xl" style={{ backgroundColor: 'var(--nova-bg)' }}>
+                <div className="text-lg font-semibold">{stats.memories}</div>
+                <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>Memories</div>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={onExportBackup}
+                className="px-4 py-2 rounded-full text-sm font-medium border inline-flex items-center gap-2 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--nova-bg)',
+                  borderColor: 'var(--nova-border)',
+                  color: 'var(--nova-text)',
+                }}
+              >
+                <Download className="w-4 h-4" />
+                <span>Export JSON backup</span>
+              </button>
+
+              <input
+                ref={importRef}
+                type="file"
+                accept="application/json,.json"
+                onChange={handleImportFile}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => importRef.current?.click()}
+                className="px-4 py-2 rounded-full text-sm font-medium border inline-flex items-center gap-2 cursor-pointer"
+                style={{
+                  backgroundColor: 'var(--nova-bg)',
+                  borderColor: 'var(--nova-border)',
+                  color: 'var(--nova-text)',
+                }}
+              >
+                <Upload className="w-4 h-4" />
+                <span>Restore backup</span>
+              </button>
+            </div>
+
+            {backupMessage && (
+              <p className="text-xs font-medium" style={{ color: 'var(--nova-primary)' }}>
+                {backupMessage}
+              </p>
+            )}
+          </section>
+        </div>
+      </div>
+    </div>
+  );
+};

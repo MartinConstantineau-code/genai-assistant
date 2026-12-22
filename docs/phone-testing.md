@@ -68,7 +68,3 @@ emulator — these are the paths only a physical phone can prove. Roughly
 - Voice notes transcribe after recording, not in real time
 - Briefing alarms are battery-friendly inexact — can fire several minutes late under doze
 - Lockscreen widgets impossible on modern Android — the screen saver is the closest surface
-
-## Batch 10 additions
-- [ ] **SMS/call drafting**: ask Nova to "text Mom saying I am running late" — the SMS app should open with the number AND message pre-filled (a silent escaping bug meant neither was passed before batch 10; if the body is empty or the number missing, it is still broken). Same for "call Mom" — dialer should open with her number.
-- [ ] **Small-model empty replies**: if a reply ever comes back blank, that is a bug — you should now see an explanatory message instead.
