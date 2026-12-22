@@ -19,6 +19,7 @@ import '../../core/tts/tts_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/vision/vision_service.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -96,9 +97,59 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  /// Document scan: same camera capture, but the send pre-fills a
-  /// text-extraction prompt so one tap does the whole scan flow.
+  /// Document scan: on-device OCR (ML Kit) extracts the text before the
+  /// photo even sends — the extracted text rides along as context so the
+  /// vision model doesn't have to squint at pixels. Falls back to plain
+  /// vision when OCR finds nothing.
   Future<void> _scanDocument() async {
+    final picked = await _picker.pickImage(
+      source: ImageSource.camera,
+      maxWidth: 1600,
+      maxHeight: 1600,
+    );
+    if (picked == null) return;
+    final text = await VisionService.extractText(picked.path);
+    setState(() {
+      _pendingImage = picked;
+      if (text != null) {
+        _input.text = 'Here is the text extracted from this document photo:\n'
+            '\"\"\"' +
+            text +
+            '\"\"\"\nSummarize what this document is in one sentence, then '
+                'list the key facts (dates, amounts, names).';
+      } else {
+        _input.text = 'Extract all text from this document photo. Then '
+            'summarize what the document is in one sentence.';
+      }
+    });
+  }
+
+  /// Barcode/QR scan: capture a photo, decode on-device, drop the result
+  /// in the composer with a prompt asking Nova what to do with it.
+  Future<void> _scanBarcode() async {
+    final picked = await _picker.pickImage(
+      source: ImageSource.camera,
+      maxWidth: 1600,
+      maxHeight: 1600,
+    );
+    if (picked == null) return;
+    final codes = await VisionService.scanBarcodes(picked.path);
+    if (!mounted) return;
+    setState(() {
+      if (codes.isEmpty) {
+        _input.text = 'I tried to scan a barcode but nothing decoded — '
+            'what should I check?';
+      } else {
+        _input.text = 'I scanned this barcode/QR code: ' +
+            codes.join(', ') +
+            '. Look up or explain what this is.';
+      }
+    });
+  }
+
+  /// Real-world lens: capture and ask open-ended questions about what
+  /// the camera sees — the prefill nudges descriptive Q&A.
+  Future<void> _lensCapture() async {
     final picked = await _picker.pickImage(
       source: ImageSource.camera,
       maxWidth: 1600,
@@ -107,8 +158,10 @@ class _ChatScreenState extends State<ChatScreen> {
     if (picked == null) return;
     setState(() {
       _pendingImage = picked;
-      _input.text = 'Extract all text from this document photo. Then '
-          'summarize what the document is in one sentence.';
+      if (_input.text.trim().isEmpty) {
+        _input.text = 'What am I looking at? Describe it and anything '
+            'useful to know about it.';
+      }
     });
   }
 
@@ -361,6 +414,24 @@ class _ChatScreenState extends State<ChatScreen> {
               onTap: () {
                 Navigator.pop(sheetContext);
                 _scanDocument();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.center_focus_strong),
+              title: const Text('Lens — ask about what you see'),
+              subtitle: const Text('Camera + real-world Q&A'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _lensCapture();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.qr_code_scanner),
+              title: const Text('Scan barcode / QR'),
+              subtitle: const Text('Decoded on-device'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _scanBarcode();
               },
             ),
             ListTile(
@@ -838,6 +909,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     _editInstructions();
                   } else if (v == 'summarize') {
                     widget.controller.summarize();
+                  } else if (v == 'learn') {
+                    widget.controller.learnPreferences();
                   }
                 },
                 itemBuilder: (context) => const [
@@ -861,6 +934,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   PopupMenuItem(
                     value: 'summarize',
                     child: Text('Summarize this chat'),
+                  ),
+                  PopupMenuItem(
+                    value: 'learn',
+                    child: Text('Learn preferences from this chat'),
                   ),
                 ],
               ),

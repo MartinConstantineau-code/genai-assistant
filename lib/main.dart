@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
@@ -11,16 +12,81 @@ import 'core/briefing/briefing_data.dart';
 import 'core/notifications/notification_log.dart';
 import 'core/notifications/reminder_service.dart';
 import 'core/routines/routine_service.dart';
+import 'core/contacts/contact_care_service.dart';
+import 'core/wellbeing/wellbeing_service.dart';
 import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_screen.dart';
 import 'core/rag/rag_service.dart';
 import 'core/tts/tts_service.dart';
 import 'features/lock/lock_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
+import 'features/quickreply/quick_reply_screen.dart';
 import 'features/settings/settings_controller.dart';
 import 'features/settings/settings_screen.dart';
 
+/// The quick-reply surface as a standalone app — used both by the
+/// quickreply initial route (widget reply bar) and tests.
+Widget buildQuickReplyApp(SettingsController settings) {
+  return MaterialApp(
+    debugShowCheckedModeBanner: false,
+    theme: ThemeData(colorSchemeSeed: const Color(0xFF00695C)),
+    home: _QuickReplyGate(settings: settings),
+  );
+}
+
+/// The quick-reply window must not bypass the app lock — when a PIN is
+/// set it shows the same lock pad first, then the compact chat.
+class _QuickReplyGate extends StatefulWidget {
+  const _QuickReplyGate({required this.settings});
+
+  final SettingsController settings;
+
+  @override
+  State<_QuickReplyGate> createState() => _QuickReplyGateState();
+}
+
+class _QuickReplyGateState extends State<_QuickReplyGate> {
+  bool? _locked;
+
+  @override
+  void initState() {
+    super.initState();
+    SecurityService.isEnabled().then((enabled) {
+      if (mounted) setState(() => _locked = enabled);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final locked = _locked;
+    if (locked == null) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    if (locked) {
+      return LockScreen(onUnlocked: () => setState(() => _locked = false));
+    }
+    return QuickReplyScreen(settings: widget.settings);
+  }
+}
+
 Future<void> main() async {
+  // Crash hardening: framework errors land in the log instead of the
+  // red screen in release, and async escapes don't kill the process —
+  // a personal assistant that disappears mid-conversation loses trust.
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    debugPrint('nova-error: ' + details.exceptionAsString());
+  };
+  ErrorWidget.builder = (details) => Material(
+    color: Colors.transparent,
+    child: Padding(
+      padding: const EdgeInsets.all(8),
+      child: Text(
+        'Something glitched here — the rest of Nova still works.',
+        style: const TextStyle(fontSize: 12),
+      ),
+    ),
+  );
   WidgetsFlutterBinding.ensureInitialized();
   final settings = await SettingsController.load();
   await FlutterEdgeAi.initialize(
@@ -32,6 +98,14 @@ Future<void> main() async {
         ? null
         : settings.huggingFaceToken,
   );
+  // The widget reply bar launches QuickReplyActivity with the
+  // "quickreply" initial route — render the compact floating surface
+  // instead of the full app.
+  final route = WidgetsBinding.instance.platformDispatcher.defaultRouteName;
+  if (route == 'quickreply') {
+    runApp(buildQuickReplyApp(settings));
+    return;
+  }
   final prefs = await SharedPreferences.getInstance();
   final onboardingDone = prefs.getBool(OnboardingScreen.prefKey) ?? false;
   runApp(GenAiApp(settings: settings, showOnboarding: !onboardingDone));
@@ -94,11 +168,62 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
         '$factsBlock';
   };
 
+  /// Contact-care payloads: "birthday:Name" and "reachout:Name" open a
+  /// fresh chat that drafts the message — the draft_message/contact
+  /// tools take it from there. Returns true when handled.
+  Future<bool> _handleCarePayload(String payload) async {
+    String? name;
+    var kind = '';
+    if (payload.startsWith('birthday:')) {
+      kind = 'birthday';
+      name = payload.substring('birthday:'.length);
+    } else if (payload.startsWith('reachout:')) {
+      kind = 'reachout';
+      name = payload.substring('reachout:'.length);
+    }
+    if (name == null || name.isEmpty) return false;
+    NotificationLog.add('care', kind + ': ' + name);
+    await _chat.newConversation();
+    if (kind == 'birthday') {
+      _chat.send(
+        'Today is ' +
+            name +
+            "'s birthday. Draft a warm, short birthday message I can "
+                'send them, then use draft_message to open it in my SMS app.',
+      );
+    } else {
+      _chat.send(
+        "I want to reach out to " +
+            name +
+            " — we haven't talked in a while. Draft a friendly casual "
+                'message, then use draft_message to open it in my SMS app.',
+      );
+    }
+    return true;
+  }
+
+  Future<String> _weeklyWellbeingPrompt() async {
+    final facts = await WellbeingService.weeklyFacts();
+    return 'You are writing a short weekly wellbeing reflection for the user. '
+        'Speak warmly, in second person, three to five sentences, plain text '
+        '(no markdown — it may be read aloud). Look back at their week using '
+        'these facts: ' +
+        facts +
+        ' Acknowledge the hard parts, celebrate the wins however small, and '
+        'end with one gentle suggestion for the coming week.';
+  }
+
   void _wireMorningBriefing() {
     Future<String> buildPrompt() => _briefingPrompt();
 
     ReminderService.instance.responses.listen((r) async {
-      if (r.payload == ReminderService.briefingPayload) {
+      if (await _handleCarePayload(r.payload ?? '')) {
+        return;
+      } else if (r.payload == ReminderService.weeklyWellbeingPayload) {
+        NotificationLog.add('wellbeing', 'Weekly reflection opened');
+        await _chat.newConversation();
+        _chat.generateSystem(await _weeklyWellbeingPrompt());
+      } else if (r.payload == ReminderService.briefingPayload) {
         // A briefing in the middle of an unrelated chat inherits that
         // chat's topics through the context — start a clean one instead.
         NotificationLog.add('briefing', 'Morning briefing opened');
@@ -132,11 +257,21 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
       if (prefs.getBool('nova_event_alerts') ?? true) {
         ReminderService.instance.scheduleEventAlerts();
       }
+      if (prefs.getBool('nova_weekly_wellbeing') ?? false) {
+        ReminderService.instance.scheduleWeeklyWellbeing();
+      }
       RoutineService.instance.scheduleAll();
     });
+    ContactCareService.dailyCheck();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final payload = await ReminderService.instance.launchPayload();
-      if (payload == ReminderService.briefingPayload) {
+      if (await _handleCarePayload(payload ?? '')) {
+        // handled
+      } else if (payload == ReminderService.weeklyWellbeingPayload) {
+        NotificationLog.add('wellbeing', 'Weekly reflection opened');
+        await _chat.newConversation();
+        _chat.generateSystem(await _weeklyWellbeingPrompt());
+      } else if (payload == ReminderService.briefingPayload) {
         NotificationLog.add('briefing', 'Morning briefing opened');
         await _chat.newConversation();
         _chat.generateSystem(await buildPrompt());

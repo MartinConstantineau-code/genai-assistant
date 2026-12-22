@@ -304,10 +304,12 @@ class ChatController extends ChangeNotifier {
   }) async {
     generating = true;
     final genStart = DateTime.now();
+    // Battery capture is fire-and-forget: the plugin call can hang on
+    // odd platforms (and in tests), so it must never block generation.
+    // By the time the reply completes the value is either captured or
+    // the sample is skipped — cost metrics are approximate anyway.
     var batteryBefore = -1;
-    try {
-      batteryBefore = await Battery().batteryLevel;
-    } catch (_) {}
+    Battery().batteryLevel.then((v) => batteryBefore = v).catchError((_) => -1);
     final pending = ChatMessage(
       id: '${conversationId}_a${_counter++}',
       role: MessageRole.assistant,
@@ -441,15 +443,18 @@ class ChatController extends ChangeNotifier {
           final costMs = DateTime.now().difference(genStart).inMilliseconds;
           UsageStats.trackReply(messages[i].text, costMs);
           if (batteryBefore >= 0) {
-            try {
-              final after = await Battery().batteryLevel;
+            final before = batteryBefore;
+            final tokens = (messages[i].text.length / 4).ceil();
+            // Same fire-and-forget discipline — the after-reading lands
+            // whenever the plugin answers, or the sample is dropped.
+            Battery().batteryLevel.then((after) {
               UsageStats.trackReplyCost(
                 genMs: costMs,
-                estTokens: (messages[i].text.length / 4).ceil(),
-                batteryBefore: batteryBefore,
+                estTokens: tokens,
+                batteryBefore: before,
                 batteryAfter: after,
               );
-            } catch (_) {}
+            }).catchError((_) => -1);
           }
           // Knowledge base: every completed exchange joins the
           // retrieval index, so questions can be answered from past
@@ -562,6 +567,23 @@ class ChatController extends ChangeNotifier {
       'English. If it is already in English, translate it to French. '
       'Output ONLY the translation, one line naming the detected source '
       'language first in the form "(detected: X)". Text:\n"$snippet"',
+    );
+  }
+
+  /// On-device personalization: reviews this conversation for durable
+  /// user preferences, habits and facts and stores them through the
+  /// existing remember/memory pipeline. This is the honest substitute
+  /// for weight fine-tuning — llama.cpp/flutter_edge_ai run inference
+  /// only, so learning happens in the memory layer, not in the model.
+  Future<void> learnPreferences() async {
+    if (generating) return;
+    await generateSystem(
+      'Review this entire conversation carefully. Extract durable facts '
+      'about the user: preferences, habits, routines, dislikes, recurring '
+      'context (work, family, places). For each fact worth keeping '
+      'long-term, call the remember tool. Do not store one-off requests '
+      'or temporary states. When done, reply with one short sentence '
+      'summarizing what you learned, or say there was nothing new to learn.',
     );
   }
 

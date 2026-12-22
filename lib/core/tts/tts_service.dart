@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// On-device text-to-speech. Uses the platform TTS engine — no network,
 /// no cost, works offline like the rest of the app.
@@ -22,6 +25,41 @@ class TtsService {
     _completionListeners.remove(listener);
   }
 
+  /// Available engine voices, for the settings picker. Each entry is a
+  /// name+locale pair as exposed by the platform TTS engine.
+  Future<List<Map<String, String>>> voices() async {
+    await _init();
+    try {
+      final raw = await _tts.getVoices;
+      if (raw is! List) return [];
+      return raw
+          .whereType<Map>()
+          .map(
+            (v) => {
+              'name': (v['name'] ?? '').toString(),
+              'locale': (v['locale'] ?? '').toString(),
+            },
+          )
+          .where((v) => v['name']!.isNotEmpty)
+          .toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  /// Apply the user's saved voice choice (settings key nova_tts_voice,
+  /// stored as "name|locale"). Unknown/absent voices keep the default.
+  Future<void> applySavedVoice() async {
+    await _init();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString('nova_tts_voice');
+      if (saved == null || !saved.contains('|')) return;
+      final parts = saved.split('|');
+      await _tts.setVoice({'name': parts[0], 'locale': parts[1]});
+    } catch (_) {}
+  }
+
   Future<void> _init() async {
     if (_initialized) return;
     await _tts.setSpeechRate(0.5);
@@ -32,6 +70,8 @@ class TtsService {
       }
     });
     _initialized = true;
+    // applySavedVoice re-enters _init harmlessly (it is already true).
+    unawaited(applySavedVoice());
   }
 
   /// Replies render as markdown; spoken aloud the markers are noise

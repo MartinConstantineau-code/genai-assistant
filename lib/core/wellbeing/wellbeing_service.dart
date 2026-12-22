@@ -104,4 +104,106 @@ class WellbeingService {
     final sum = recent.fold<int>(0, (s, e) => s + (e['mood'] as int? ?? 0));
     return sum / recent.length;
   }
+
+  /// Mood insights computed locally — no inference needed:
+  /// per-weekday averages (which days run high/low), the week-over-week
+  /// trend, and whether journaling days correlate with better moods.
+  static Future<Map<String, dynamic>> insights() async {
+    final all = await moods(limit: 400);
+    final out = <String, dynamic>{};
+    if (all.length < 3) return out;
+
+    // Per-weekday averages.
+    final byWeekday = <int, List<int>>{};
+    for (final e in all) {
+      final at = DateTime.fromMillisecondsSinceEpoch(e['at'] as int? ?? 0);
+      byWeekday.putIfAbsent(at.weekday, () => []).add(e['mood'] as int? ?? 3);
+    }
+    const names = {
+      1: 'Mon', 2: 'Tue', 3: 'Wed', 4: 'Thu', 5: 'Fri', 6: 'Sat', 7: 'Sun',
+    };
+    final weekdayAvgs = <String, double>{};
+    byWeekday.forEach((day, values) {
+      if (values.isNotEmpty) {
+        weekdayAvgs[names[day]!] =
+            values.reduce((a, b) => a + b) / values.length;
+      }
+    });
+    out['weekdays'] = weekdayAvgs;
+
+    // Trend: last 7 days vs the 7 before.
+    final now = DateTime.now();
+    double? avgBetween(int older, int newer) {
+      final entries = all.where((e) {
+        final at = DateTime.fromMillisecondsSinceEpoch(e['at'] as int? ?? 0);
+        final age = now.difference(at).inDays;
+        return age >= newer && age < older;
+      }).toList();
+      if (entries.isEmpty) return null;
+      return entries.fold<int>(0, (s, e) => s + (e['mood'] as int? ?? 0)) /
+          entries.length;
+    }
+
+    final thisWeek = avgBetween(7, 0);
+    final lastWeek = avgBetween(14, 7);
+    if (thisWeek != null && lastWeek != null) {
+      out['trend'] = thisWeek - lastWeek;
+    }
+
+    // Journal correlation: mood on journaled days vs other days.
+    final prefs = await SharedPreferences.getInstance();
+    final days = (await _days(prefs)).toSet();
+    double? avgFor(bool journaled) {
+      final entries = all.where((e) {
+        final at = DateTime.fromMillisecondsSinceEpoch(e['at'] as int? ?? 0);
+        return days.contains(_dayKey(at)) == journaled;
+      }).toList();
+      if (entries.isEmpty) return null;
+      return entries.fold<int>(0, (s, e) => s + (e['mood'] as int? ?? 0)) /
+          entries.length;
+    }
+
+    final onJournal = avgFor(true);
+    final offJournal = avgFor(false);
+    if (onJournal != null && offJournal != null) {
+      out['journalEffect'] = onJournal - offJournal;
+    }
+    return out;
+  }
+
+  /// Facts block for the weekly wellbeing reflection prompt.
+  static Future<String> weeklyFacts() async {
+    final parts = <String>[];
+    final avg = await averageMood(days: 7);
+    final entries = await moods(limit: 400);
+    final cutoff = DateTime.now().subtract(const Duration(days: 7));
+    final week = entries.where((e) {
+      final at = DateTime.fromMillisecondsSinceEpoch(e['at'] as int? ?? 0);
+      return at.isAfter(cutoff);
+    }).toList();
+    final streakNow = await streak();
+    if (avg != null) {
+      parts.add('Average mood this week: ' + avg.toStringAsFixed(1) + '/5 '
+          'across ' + week.length.toString() + ' check-ins.');
+    }
+    if (week.isNotEmpty) {
+      final notes = week
+          .map((e) => e['note'] as String? ?? '')
+          .where((n) => n.isNotEmpty)
+          .take(6)
+          .join('; ');
+      if (notes.isNotEmpty) parts.add('Mood notes this week: ' + notes);
+    }
+    parts.add('Current journal streak: ' + streakNow.toString() + ' days.');
+    final ins = await insights();
+    final trend = ins['trend'] as double?;
+    if (trend != null) {
+      parts.add(trend > 0.2
+          ? 'Mood is trending up versus last week.'
+          : trend < -0.2
+              ? 'Mood is trending down versus last week.'
+              : 'Mood is steady versus last week.');
+    }
+    return parts.join(' ');
+  }
 }

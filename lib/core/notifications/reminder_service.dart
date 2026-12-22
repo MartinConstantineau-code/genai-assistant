@@ -214,6 +214,52 @@ class ReminderService {
     await _plugin.cancel(id: _briefingId);
   }
 
+  /// Weekly wellbeing reflection — Sunday evening by default. Nova looks
+  /// back at the week's moods and journal streak and writes a gentle
+  /// reflection. Same replace-by-id idempotence as the briefing.
+  static const weeklyWellbeingPayload = 'wellbeing-weekly';
+  static const _weeklyWellbeingId = 6300;
+
+  Future<void> scheduleWeeklyWellbeing({
+    int weekday = DateTime.sunday,
+    int hour = 18,
+  }) async {
+    if (!await initialize()) return;
+    final now = tz.TZDateTime.now(tz.local);
+    var first = tz.TZDateTime(
+      tz.local,
+      now.year,
+      now.month,
+      now.day,
+      hour,
+    );
+    while (first.weekday != weekday || first.isBefore(now)) {
+      first = first.add(const Duration(days: 1));
+    }
+    await _plugin.zonedSchedule(
+      id: _weeklyWellbeingId,
+      title: 'Your week in review',
+      body: 'Tap for a gentle reflection on your week',
+      scheduledDate: first,
+      payload: weeklyWellbeingPayload,
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'nova_wellbeing',
+          'Wellbeing',
+          channelDescription: 'Weekly wellbeing reflection',
+          importance: Importance.defaultImportance,
+        ),
+      ),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+    );
+  }
+
+  Future<void> cancelWeeklyWellbeing() async {
+    if (!await initialize()) return;
+    await _plugin.cancel(id: _weeklyWellbeingId);
+  }
+
   /// Smart suggestions: for each of today's calendar events that hasn't
   /// started yet, a "leaving soon?" heads-up notification 30 minutes
   /// before. These are real OS alarms, so they fire even with Nova dead.

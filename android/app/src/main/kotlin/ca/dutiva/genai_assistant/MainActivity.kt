@@ -58,6 +58,18 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nova/settings")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "openNotificationAccess") {
+                    startActivity(
+                        Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
         channel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             "nova/widget",

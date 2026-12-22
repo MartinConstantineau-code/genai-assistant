@@ -118,6 +118,19 @@ class NovaWidgetProvider : AppWidgetProvider() {
                 R.id.widget_btn_briefing,
                 actionIntent("briefing", 2),
             )
+            // Quick-reply bar: opens the floating quick-reply window
+            // (a separate translucent activity) instead of the full app.
+            val quickIntent = Intent(context, QuickReplyActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            views.setOnClickPendingIntent(
+                R.id.widget_btn_reply,
+                PendingIntent.getActivity(
+                    context,
+                    4,
+                    quickIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                ),
+            )
             manager.updateAppWidget(id, views)
         }
     }

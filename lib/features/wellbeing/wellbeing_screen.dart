@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/wellbeing/wellbeing_service.dart';
+import '../../core/notifications/reminder_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Journal streaks + mood history — everything computed on-device from
 /// local logs. Empty states point at the journal template, which is how
@@ -106,6 +108,8 @@ class _WellbeingScreenState extends State<WellbeingScreen> {
                     ),
                   ),
                 const SizedBox(height: 16),
+                _WeeklyReflectionTile(),
+                const _InsightsCard(),
                 Row(
                   children: [
                     Text(
@@ -149,6 +153,126 @@ class _WellbeingScreenState extends State<WellbeingScreen> {
                     ),
               ],
             ),
+    );
+  }
+}
+
+/// Locally-computed mood correlations: best/worst weekdays,
+/// week-over-week trend, journaling effect.
+class _InsightsCard extends StatelessWidget {
+  const _InsightsCard();
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<Map<String, dynamic>>(
+      future: WellbeingService.insights(),
+      builder: (_, snap) {
+        final ins = snap.data ?? {};
+        if (ins.isEmpty) return const SizedBox.shrink();
+        final lines = <String>[];
+        final weekdays = ins['weekdays'] as Map<String, double>?;
+        if (weekdays != null && weekdays.length >= 2) {
+          final sorted = weekdays.entries.toList()
+            ..sort((a, b) => b.value.compareTo(a.value));
+          lines.add(
+            'Best day: ' +
+                sorted.first.key +
+                ' (' +
+                sorted.first.value.toStringAsFixed(1) +
+                ') — toughest: ' +
+                sorted.last.key +
+                ' (' +
+                sorted.last.value.toStringAsFixed(1) +
+                ')',
+          );
+        }
+        final trend = ins['trend'] as double?;
+        if (trend != null) {
+          lines.add(
+            trend > 0.2
+                ? '📈 Trending up versus last week'
+                : trend < -0.2
+                    ? '📉 Trending down versus last week'
+                    : '➡ Steady versus last week',
+          );
+        }
+        final effect = ins['journalEffect'] as double?;
+        if (effect != null) {
+          lines.add(
+            effect > 0.15
+                ? 'Your mood runs higher on days you journal'
+                : effect < -0.15
+                    ? 'Mood dips on journaling days — writing may be how you process hard days'
+                    : 'Journaling days and other days look similar so far',
+          );
+        }
+        if (lines.isEmpty) return const SizedBox.shrink();
+        return Card(
+          margin: const EdgeInsets.only(bottom: 16),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Insights',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                const SizedBox(height: 6),
+                for (final line in lines)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 4),
+                    child: Text(line, style: const TextStyle(fontSize: 13)),
+                  ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Toggle for the Sunday-evening weekly reflection notification.
+class _WeeklyReflectionTile extends StatefulWidget {
+  @override
+  State<_WeeklyReflectionTile> createState() =>
+      _WeeklyReflectionTileState();
+}
+
+class _WeeklyReflectionTileState extends State<_WeeklyReflectionTile> {
+  bool _on = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) {
+        setState(() => _on = prefs.getBool('nova_weekly_wellbeing') ?? false);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Weekly reflection'),
+      subtitle: const Text(
+        'Sunday evening — Nova looks back at your week',
+        style: TextStyle(fontSize: 12),
+      ),
+      value: _on,
+      onChanged: (v) async {
+        setState(() => _on = v);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('nova_weekly_wellbeing', v);
+        if (v) {
+          await ReminderService.instance.scheduleWeeklyWellbeing();
+        } else {
+          await ReminderService.instance.cancelWeeklyWellbeing();
+        }
+      },
     );
   }
 }

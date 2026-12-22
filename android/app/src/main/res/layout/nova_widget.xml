@@ -84,4 +84,15 @@
             android:textSize="13sp"
             android:textColor="#FFFFFF" />
     </LinearLayout>
+    <TextView
+        android:id="@+id/widget_btn_reply"
+        android:layout_width="match_parent"
+        android:layout_height="36dp"
+        android:gravity="center_vertical"
+        android:layout_marginTop="6dp"
+        android:paddingStart="10dp"
+        android:background="#E0F2F1"
+        android:text="✏ Reply to Nova…"
+        android:textSize="13sp"
+        android:textColor="#00695C" />
 </LinearLayout>

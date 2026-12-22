@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -18,6 +19,8 @@ import '../../core/backup/drive_backup_service.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../core/briefing/briefing_data.dart';
+import '../../core/contacts/contact_care_service.dart';
+import '../../core/tts/tts_service.dart';
 import '../../core/inference/nova_tools.dart';
 import '../../core/quickreplies/quick_replies.dart';
 import '../../core/routines/routine_service.dart';
@@ -203,6 +206,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 8),
           Text('Voice', style: Theme.of(context).textTheme.titleSmall),
           _WakeWordSwitch(),
+          const _VoicePicker(),
           const SizedBox(height: 8),
           Text('Quick replies', style: Theme.of(context).textTheme.titleSmall),
           const _QuickRepliesEditor(),
@@ -273,6 +277,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const _BriefingSettings(),
           const _QuietHoursTile(),
+          const _KeepInTouchTile(),
+          ListTile(
+            leading: const Icon(Icons.notifications_none),
+            title: const Text('Notification digest access'),
+            subtitle: const Text(
+              'Let Nova read other apps\' notifications for the digest',
+            ),
+            contentPadding: EdgeInsets.zero,
+            onTap: () {
+              const channel = MethodChannel('nova/settings');
+              channel.invokeMethod<void>('openNotificationAccess');
+            },
+          ),
           const SizedBox(height: 16),
           Text('Data', style: Theme.of(context).textTheme.titleSmall),
           ListTile(
@@ -1055,6 +1072,7 @@ class _BriefingSectionsState extends State<_BriefingSections> {
     'reminders': 'Pending reminders',
     'news': 'News headlines',
     'markets': 'Markets (crypto + S&P)',
+    'notifications': 'Notification digest',
   };
 
   final _values = <String, bool>{};
@@ -1830,6 +1848,180 @@ class _QuietHoursTileState extends State<_QuietHoursTile> {
             ],
           ),
       ],
+    );
+  }
+}
+
+/// Keep-in-touch list: people Nova nudges you to reach out to every
+/// N days (checked once daily at startup).
+class _KeepInTouchTile extends StatefulWidget {
+  const _KeepInTouchTile();
+
+  @override
+  State<_KeepInTouchTile> createState() => _KeepInTouchTileState();
+}
+
+class _KeepInTouchTileState extends State<_KeepInTouchTile> {
+  List<Map<String, dynamic>> _entries = [];
+
+  @override
+  void initState() {
+    super.initState();
+    ContactCareService.entries().then((e) {
+      if (mounted) setState(() => _entries = e);
+    });
+  }
+
+  Future<void> _add() async {
+    final nameCtrl = TextEditingController();
+    final daysCtrl = TextEditingController(text: '14');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Keep in touch'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Name'),
+            ),
+            TextField(
+              controller: daysCtrl,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(
+                labelText: 'Nudge every N days',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Add'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    final name = nameCtrl.text.trim();
+    final days = int.tryParse(daysCtrl.text.trim()) ?? 14;
+    if (name.isEmpty) return;
+    await ContactCareService.addEntry(name, days);
+    final e = await ContactCareService.entries();
+    if (mounted) setState(() => _entries = e);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ExpansionTile(
+      leading: const Icon(Icons.people_outline),
+      title: const Text('Keep in touch'),
+      subtitle: Text(
+        _entries.isEmpty
+            ? 'Nudges to reach out to people'
+            : _entries.map((e) => e['name'] as String).join(', '),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      children: [
+        for (final e in _entries)
+          ListTile(
+            dense: true,
+            title: Text(e['name'] as String),
+            subtitle: Text('every ' + e['days'].toString() + ' days'),
+            trailing: IconButton(
+              icon: const Icon(Icons.close, size: 18),
+              onPressed: () async {
+                await ContactCareService.removeEntry(e['name'] as String);
+                final list = await ContactCareService.entries();
+                if (mounted) setState(() => _entries = list);
+              },
+            ),
+          ),
+        TextButton.icon(
+          onPressed: _add,
+          icon: const Icon(Icons.add, size: 18),
+          label: const Text('Add person'),
+        ),
+      ],
+    );
+  }
+}
+
+/// TTS voice picker — lists the voices of the platform speech engine.
+class _VoicePicker extends StatefulWidget {
+  const _VoicePicker();
+
+  @override
+  State<_VoicePicker> createState() => _VoicePickerState();
+}
+
+class _VoicePickerState extends State<_VoicePicker> {
+  List<Map<String, String>> _voices = [];
+  String? _selected;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.wait([
+      TtsService.instance.voices(),
+      SharedPreferences.getInstance(),
+    ]).then((r) {
+      if (!mounted) return;
+      setState(() {
+        _voices = r[0] as List<Map<String, String>>;
+        _selected =
+            (r[1] as SharedPreferences).getString('nova_tts_voice');
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_voices.isEmpty) return const SizedBox.shrink();
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.record_voice_over_outlined),
+      title: const Text('Speaking voice'),
+      subtitle: DropdownButton<String>(
+        isExpanded: true,
+        value: _voices.any(
+          (v) => v['name']! + '|' + v['locale']! == _selected,
+        )
+            ? _selected
+            : null,
+        hint: const Text('System default'),
+        items: [
+          for (final v in _voices)
+            DropdownMenuItem(
+              value: v['name']! + '|' + v['locale']!,
+              child: Text(
+                v['name']! + ' (' + v['locale']! + ')',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+        ],
+        onChanged: (value) async {
+          setState(() => _selected = value);
+          final prefs = await SharedPreferences.getInstance();
+          if (value == null) {
+            await prefs.remove('nova_tts_voice');
+          } else {
+            await prefs.setString('nova_tts_voice', value);
+            await TtsService.instance.applySavedVoice();
+            // Audible confirmation in the new voice.
+            TtsService.instance.speak('This is my new voice');
+          }
+        },
+      ),
     );
   }
 }

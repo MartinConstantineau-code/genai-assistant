@@ -32,7 +32,43 @@ class BriefingData {
     'reminders': 'nova_bsec_reminders',
     'news': 'nova_bsec_news',
     'markets': 'nova_bsec_markets',
+    'notifications': 'nova_bsec_notifications',
   };
+
+  /// Inbox triage digest: groups the notifications other apps posted
+  /// (collected by NovaNotificationListener with the user's special
+  /// permission) into per-app counts with the newest few titles.
+  /// Consumes the log once read — entries are only digested once.
+  static Future<String?> _notificationDigest(SharedPreferences prefs) async {
+    try {
+      final raw = prefs.getString('notif_log');
+      if (raw == null || raw.isEmpty) return null;
+      await prefs.setString('notif_log', '[]');
+      final list = jsonDecode(raw) as List<dynamic>;
+      if (list.isEmpty) return null;
+      final byApp = <String, List<Map<String, dynamic>>>{};
+      for (final e in list) {
+        final map = Map<String, dynamic>.from(e as Map);
+        byApp.putIfAbsent(map['app'] as String? ?? 'Unknown', () => [])
+            .add(map);
+      }
+      final chunks = <String>[];
+      byApp.forEach((app, entries) {
+        final newest = entries.last['title'] as String? ?? '';
+        chunks.add(entries.length == 1
+            ? '1 from ' + app + ' ("' + newest + '")'
+            : entries.length.toString() +
+                ' from ' +
+                app +
+                ' (latest: "' +
+                newest +
+                '")');
+      });
+      return chunks.join('; ') + '.';
+    } catch (_) {
+      return null;
+    }
+  }
 
   static Future<bool> _sectionOn(SharedPreferences prefs, String key) async {
     return prefs.getBool(sectionKeys[key]!) ?? true;
@@ -76,6 +112,10 @@ class BriefingData {
       if (birthdays.isNotEmpty) {
         parts.add('Upcoming birthdays: ' + birthdays.join('; ') + '.');
       }
+    }
+        if (prefs != null && await _sectionOn(prefs, 'notifications')) {
+      final digest = await _notificationDigest(prefs);
+      if (digest != null) parts.add('Notifications since last briefing: ' + digest);
     }
     return parts.join('\n');
   }
