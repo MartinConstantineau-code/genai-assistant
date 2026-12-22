@@ -2,11 +2,13 @@ import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
 import 'package:flutter_edge_ai_llama/flutter_edge_ai_llama.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_screen.dart';
 import 'core/rag/rag_service.dart';
 import 'core/tts/tts_service.dart';
+import 'features/onboarding/onboarding_screen.dart';
 import 'features/settings/settings_controller.dart';
 import 'features/settings/settings_screen.dart';
 
@@ -20,13 +22,20 @@ Future<void> main() async {
         ? null
         : settings.huggingFaceToken,
   );
-  runApp(GenAiApp(settings: settings));
+  final prefs = await SharedPreferences.getInstance();
+  final onboardingDone = prefs.getBool(OnboardingScreen.prefKey) ?? false;
+  runApp(GenAiApp(settings: settings, showOnboarding: !onboardingDone));
 }
 
 class GenAiApp extends StatefulWidget {
-  const GenAiApp({super.key, required this.settings});
+  const GenAiApp({
+    super.key,
+    required this.settings,
+    this.showOnboarding = false,
+  });
 
   final SettingsController settings;
+  final bool showOnboarding;
 
   @override
   State<GenAiApp> createState() => _GenAiAppState();
@@ -34,6 +43,7 @@ class GenAiApp extends StatefulWidget {
 
 class _GenAiAppState extends State<GenAiApp> {
   late ChatController _chat;
+  late bool _showOnboarding = widget.showOnboarding;
 
   @override
   void initState() {
@@ -82,18 +92,23 @@ class _GenAiAppState extends State<GenAiApp> {
           brightness: Brightness.dark,
         ),
       ),
-      home: ChatScreen(
-        controller: _chat,
-        speakReplies: widget.settings.speakReplies,
-        onToggleSpeak: (v) => widget.settings.update(speakReplies: v),
-        onOpenSettings: (context) {
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => SettingsScreen(settings: widget.settings),
+      home: _showOnboarding
+          ? OnboardingScreen(
+              settings: widget.settings,
+              onDone: () => setState(() => _showOnboarding = false),
+            )
+          : ChatScreen(
+              controller: _chat,
+              speakReplies: widget.settings.speakReplies,
+              onToggleSpeak: (v) => widget.settings.update(speakReplies: v),
+              onOpenSettings: (context) {
+                Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => SettingsScreen(settings: widget.settings),
+                  ),
+                );
+              },
             ),
-          );
-        },
-      ),
     );
   }
 }
