@@ -114,3 +114,29 @@ Android removed lockscreen widgets in API 21 and AOD content is
 OEM-controlled. What Nova offers instead: a screen saver (dream) that
 shows Nova's latest reply while charging/docked — enable under system
 Settings → Display → Screen saver → Nova.
+
+## Automation integrations (Tasker, NFC, QR)
+
+**Tasker / MacroDroid**: fire the ASK intent as an activity launch —
+action `ca.dutiva.genai_assistant.ASK`, package `ca.dutiva.genai_assistant`,
+extra `prompt` (string), optional `reply_package`. Answers return as
+broadcasts (see External API above) which Tasker can receive with an
+intent-received event.
+
+**NFC tags / QR codes**: write the URL `nova://ask?q=your+prompt` to a
+tag or encode it in a QR code. Scanning opens Nova and runs the prompt —
+put a tag on your bedside table for "morning briefing", on the door for
+"what's on my calendar today".
+
+**App shortcuts**: long-press the launcher icon for Talk / Voice note /
+New chat.
+
+## Wake word (experimental)
+
+Settings → Voice → Always-on wake word: downloads a ~17MB archive once
+(~5MB of int8 sherpa-onnx KWS models extracted), then Nova listens for
+"hey Nova" whenever the chat screen is open — no button presses. Runs
+fully on-device. Foreground-only by design: a persistent background
+listener would need an always-on foreground service with its battery
+cost; voice mode itself still has the transcript-based wake-word filter
+for in-conversation use.

@@ -165,6 +165,27 @@ class NovaTools {
     const Tool(
       name: 'list_routines',
       description:
+          'List the user\'s saved automations with their schedules. Use '
+          'before running or editing one.',
+      parameters: {'type': 'object', 'properties': {}},
+    ),
+    const Tool(
+      name: 'run_routine',
+      description:
+          'Run one of the user\'s saved automations right now by its id. '
+          'The routine\'s prompt executes immediately as if its schedule '
+          'fired — you receive it as your next task.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'id': {'type': 'string', 'description': 'Routine id from list_routines'},
+        },
+        'required': ['id'],
+      },
+    ),
+    const Tool(
+      name: 'list_routines',
+      description:
           "List the user's recurring automations with their schedules. "
           'Use when the user asks what routines exist.',
       parameters: {'type': 'object', 'properties': <String, dynamic>{}},
@@ -530,6 +551,32 @@ class NovaTools {
           'at':
               '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}',
           'weekdays': days,
+        };
+      case 'list_routines':
+        final routines = await RoutineService.all();
+        return {
+          'routines': routines
+              .map(
+                (r) => {
+                  'id': r.id,
+                  'prompt': r.prompt,
+                  'hour': r.hour,
+                  'minute': r.minute,
+                  'weekdays': r.weekdays,
+                },
+              )
+              .toList(),
+        };
+      case 'run_routine':
+        final id = (args['id'] ?? '').toString().trim();
+        final routines = await RoutineService.all();
+        final match = routines.where((r) => r.id == id);
+        if (match.isEmpty) return {'error': 'no routine with that id'};
+        // Executed by the controller wiring: the prompt lands as the next
+        // task in the conversation loop.
+        return {
+          'instruction':
+              'Execute this saved automation task right now: ${match.first.prompt}',
         };
       case 'list_routines':
         final routines = await RoutineService.all();

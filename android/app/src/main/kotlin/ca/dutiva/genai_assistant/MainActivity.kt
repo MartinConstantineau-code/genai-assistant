@@ -22,6 +22,15 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun extractAsk(i: Intent?): String? {
+        // NFC tags / QR links / automation deep links: nova://ask?q=...
+        if ((i?.action == Intent.ACTION_VIEW ||
+                i?.action == "android.nfc.action.NDEF_DISCOVERED") &&
+            i.data?.scheme == "nova" && i.data?.host == "ask"
+        ) {
+            val q = i.data?.getQueryParameter("q") ?: return null
+            i.data = null
+            return q.ifBlank { null }
+        }
         if (i?.action != "ca.dutiva.genai_assistant.ASK") return null
         val prompt = i.getStringExtra("prompt") ?: return null
         i.removeExtra("prompt")

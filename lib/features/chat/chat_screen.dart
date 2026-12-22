@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:typed_data';
 import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,10 +35,13 @@ import 'history_store.dart';
 import '../search/search_screen.dart';
 
 import 'package:speech_to_text/speech_to_text.dart';
+import 'package:record/record.dart';
+import '../../core/voice/wake_word_service.dart';
 
 import '../models/message.dart';
 import '../documents/documents_screen.dart';
 import 'chat_controller.dart';
+import 'share_image.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -327,6 +332,52 @@ class _ChatScreenState extends State<ChatScreen> {
 
   /// Rendered PDF export: title header + one block per message with
   /// role labels — a document you can archive or print, not a data dump.
+  /// Generates a spoken summary of this chat with on-device TTS and
+  /// shares the audio file — podcast-style recap.
+  Future<void> _shareAudioSummary() async {
+    final controller = widget.controller;
+    if (controller.messages.isEmpty) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Generating audio summary…')),
+    );
+    // Reuse the summarizer — capture the generated reply as it completes.
+    final before = controller.messages.length;
+    await controller.summarize();
+    // Wait for generation to finish (bounded).
+    var waited = 0;
+    while (controller.generating && waited < 60) {
+      await Future<void>.delayed(const Duration(seconds: 1));
+      waited++;
+    }
+    if (!mounted) return;
+    final replies = controller.messages
+        .skip(before)
+        .where((m) => m.role != MessageRole.user && !m.isStreaming && m.text.trim().isNotEmpty)
+        .map((m) => m.text)
+        .toList();
+    if (replies.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No summary generated yet — try again')),
+      );
+      return;
+    }
+    final fileName = 'nova_summary_${DateTime.now().millisecondsSinceEpoch}';
+    final ok = await TtsService.instance.synthesizeToFile(
+      replies.last,
+      fileName,
+    );
+    if (!mounted) return;
+    if (ok == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Audio synthesis failed on this device')),
+      );
+      return;
+    }
+    await SharePlus.instance.share(
+      ShareParams(files: [XFile(ok)], text: 'Nova audio summary'),
+    );
+  }
+
   Future<void> _exportPdf(BuildContext context) async {
     final messenger = ScaffoldMessenger.of(context);
     try {
@@ -924,6 +975,10 @@ class _ChatScreenState extends State<ChatScreen> {
                     widget.controller.summarize();
                   } else if (v == 'learn') {
                     widget.controller.learnPreferences();
+                  } else if (v == 'share_image') {
+                    shareConversationAsImage(context, widget.controller);
+                  } else if (v == 'audio_summary') {
+                    _shareAudioSummary();
                   }
                 },
                 itemBuilder: (context) => const [
@@ -934,6 +989,14 @@ class _ChatScreenState extends State<ChatScreen> {
                   PopupMenuItem(
                     value: 'export_pdf',
                     child: Text('Share as PDF'),
+                  ),
+                  PopupMenuItem(
+                    value: 'share_image',
+                    child: Text('Share as image'),
+                  ),
+                  PopupMenuItem(
+                    value: 'audio_summary',
+                    child: Text('Audio summary'),
                   ),
                   PopupMenuItem(value: 'copy', child: Text('Copy transcript')),
                   PopupMenuItem(
@@ -1152,6 +1215,7 @@ class _ChatScreenState extends State<ChatScreen> {
                                             ),
                                       ),
                               ),
+                              const _DiscoveryTip(),
                               _Composer(
                                 controller: _input,
                                 chatController: widget.controller,
@@ -1455,6 +1519,14 @@ class _ComposerState extends State<_Composer> {
   String _assistantName = 'Nova';
   List<String> _quickReplies = [];
 
+  // Always-on wake word: while voice mode is off and the chat screen is
+  // visible, the sherpa keyword spotter owns the mic listening for
+  // "hey nova". On detection it hands the mic to voice mode.
+  final _kwsRecorder = AudioRecorder();
+  StreamSubscription<Uint8List>? _kwsStream;
+  bool _kwsActive = false;
+  bool _kwsEnabled = false;
+
   static const wakeWordPrefKey = 'voice_wake_word';
 
   @override
@@ -1479,6 +1551,62 @@ class _ComposerState extends State<_Composer> {
       if (!mounted) return;
       setState(() => _quickReplies = items);
     });
+    _initWakeWord();
+  }
+
+  Future<void> _initWakeWord() async {
+    _kwsEnabled = await WakeWordService.enabled();
+    if (!_kwsEnabled) return;
+    if (!await WakeWordService.instance.modelReady()) return;
+    _startWakeWordListener();
+  }
+
+  Future<void> _startWakeWordListener() async {
+    if (_kwsActive || _voiceMode || !mounted) return;
+    if (!await WakeWordService.instance.init()) return;
+    try {
+      if (!await _kwsRecorder.hasPermission()) return;
+      final stream = await _kwsRecorder.startStream(
+        const RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+      );
+      _kwsActive = true;
+      WakeWordService.instance.reset();
+      _kwsStream = stream.listen((bytes) {
+        // PCM16 little-endian → float samples
+        final n = bytes.length ~/ 2;
+        final samples = List<double>.filled(n, 0);
+        for (var i = 0; i < n; i++) {
+          final v = bytes[i * 2] | (bytes[i * 2 + 1] << 8);
+          final signed = v >= 32768 ? v - 65536 : v;
+          samples[i] = signed / 32768.0;
+        }
+        final hit = WakeWordService.instance.acceptSamples(samples);
+        if (hit != null) _onWakeWordDetected();
+      });
+    } catch (_) {
+      _kwsActive = false;
+    }
+  }
+
+  Future<void> _stopWakeWordListener() async {
+    _kwsActive = false;
+    try {
+      await _kwsStream?.cancel();
+      await _kwsRecorder.stop();
+    } catch (_) {}
+    _kwsStream = null;
+  }
+
+  Future<void> _onWakeWordDetected() async {
+    // Hand the mic from the spotter to the speech recognizer.
+    await _stopWakeWordListener();
+    if (!mounted || _voiceMode) return;
+    setState(() {}); // show the voice chip waking
+    await _toggleListening();
   }
 
   /// Continuous voice mode: once started, each finished utterance sends
@@ -1542,8 +1670,10 @@ class _ComposerState extends State<_Composer> {
       TtsService.instance.removeCompletionListener(_onReplySpoken);
       await _speech.stop();
       setState(() => _listening = false);
+      if (_kwsEnabled) _startWakeWordListener();
       return;
     }
+    await _stopWakeWordListener();
     _speechAvailable = await _speech.initialize();
     if (!_speechAvailable) return;
     _voiceMode = true;
@@ -1621,6 +1751,8 @@ class _ComposerState extends State<_Composer> {
     _voiceMode = false;
     TtsService.instance.removeCompletionListener(_onReplySpoken);
     _speech.stop();
+    _stopWakeWordListener();
+    _kwsRecorder.dispose();
     super.dispose();
   }
 
@@ -1631,6 +1763,22 @@ class _ComposerState extends State<_Composer> {
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
       child: Column(
         children: [
+          if (!_voiceMode && _kwsActive)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Icon(Icons.hearing, size: 14, color: Colors.teal.shade700),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Say "hey $_assistantName" to start talking',
+                      style: TextStyle(fontSize: 12, color: Colors.teal.shade700),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (_voiceMode)
             Padding(
               padding: const EdgeInsets.only(bottom: 6),
@@ -1848,6 +1996,79 @@ class _VoiceNotePlayerState extends State<_VoiceNotePlayer> {
         ),
         const Text('Voice note', style: TextStyle(fontSize: 13)),
       ],
+    );
+  }
+}
+
+
+/// Feature discovery coach marks: one dismissible tip per app run for the
+/// first several runs, rotating through the features users usually miss.
+/// Stored as a counter — no per-tip bookkeeping needed since they rotate.
+class _DiscoveryTip extends StatefulWidget {
+  const _DiscoveryTip();
+
+  @override
+  State<_DiscoveryTip> createState() => _DiscoveryTipState();
+}
+
+class _DiscoveryTipState extends State<_DiscoveryTip> {
+  static const _tips = [
+    'Tip: long-press any message to star, translate, fork or copy it.',
+    'Tip: tap + to attach photos, documents, voice notes or scan a barcode.',
+    'Tip: the drawer holds your chat history, memory, wellbeing and media.',
+    'Tip: long-press Nova\'s home-screen icon for voice shortcuts.',
+    'Tip: say "hey Nova" — turn on the wake word in Settings → Voice.',
+    'Tip: ask Nova to create routines — "every morning at 8, tell me the weather".',
+  ];
+  static const _countKey = 'nova_discovery_tip_count';
+
+  String? _tip;
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      final count = prefs.getInt(_countKey) ?? 0;
+      if (count >= _tips.length || !mounted) return;
+      setState(() {
+        _index = count;
+        _tip = _tips[count];
+      });
+    });
+  }
+
+  Future<void> _dismiss() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_countKey, _index + 1);
+    if (mounted) setState(() => _tip = null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tip = _tip;
+    if (tip == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+      child: Material(
+        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+          child: Row(
+            children: [
+              const Icon(Icons.lightbulb_outline, size: 16),
+              const SizedBox(width: 8),
+              Expanded(child: Text(tip, style: const TextStyle(fontSize: 12))),
+              IconButton(
+                icon: const Icon(Icons.close, size: 16),
+                visualDensity: VisualDensity.compact,
+                onPressed: _dismiss,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

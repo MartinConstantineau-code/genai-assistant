@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import '../../core/voice/wake_word_service.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -206,6 +207,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 8),
           Text('Voice', style: Theme.of(context).textTheme.titleSmall),
           _WakeWordSwitch(),
+          const _AlwaysOnWakeWordTile(),
           const _VoicePicker(),
           const SizedBox(height: 8),
           Text(
@@ -668,6 +670,72 @@ class _WakeWordSwitchState extends State<_WakeWordSwitch> {
         setState(() => _enabled = v);
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('voice_wake_word', v);
+      },
+    );
+  }
+}
+
+/// Always-on wake word: the on-device sherpa keyword spotter listens
+/// for "hey nova" while the chat screen is open and starts voice mode
+/// when it hears it. Downloads a ~17MB archive once (extracts ~5MB of
+/// int8 models). Experimental — foreground only; a true background
+/// listener would need a persistent foreground service.
+class _AlwaysOnWakeWordTile extends StatefulWidget {
+  const _AlwaysOnWakeWordTile();
+
+  @override
+  State<_AlwaysOnWakeWordTile> createState() => _AlwaysOnWakeWordTileState();
+}
+
+class _AlwaysOnWakeWordTileState extends State<_AlwaysOnWakeWordTile> {
+  bool _enabled = false;
+  bool _loaded = false;
+  bool _downloading = false;
+  String _status = '';
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) async {
+      if (!mounted) return;
+      final ready = await WakeWordService.instance.modelReady();
+      setState(() {
+        _enabled = prefs.getBool(WakeWordService.enabledKey) ?? false;
+        _status = ready ? '' : 'one-time model download required (~17MB)';
+        _loaded = true;
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded) return const SizedBox.shrink();
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Always-on wake word (experimental)'),
+      subtitle: Text(
+        _downloading
+            ? 'Downloading wake-word model…'
+            : _status.isNotEmpty
+                ? _status
+                : 'Say "hey Nova" any time the chat screen is open — voice mode starts hands-free',
+      ),
+      value: _enabled,
+      onChanged: (v) async {
+        if (v && !await WakeWordService.instance.modelReady()) {
+          setState(() => _downloading = true);
+          final err = await WakeWordService.instance.ensureModel();
+          if (!mounted) return;
+          setState(() => _downloading = false);
+          if (err != null) {
+            setState(() => _status = err);
+            return;
+          }
+          setState(() => _status = '');
+        }
+        setState(() => _enabled = v);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool(WakeWordService.enabledKey, v);
       },
     );
   }

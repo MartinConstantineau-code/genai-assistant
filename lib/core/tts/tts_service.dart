@@ -1,4 +1,7 @@
 import 'dart:async';
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
 
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -44,6 +47,30 @@ class TtsService {
           .toList();
     } catch (_) {
       return [];
+    }
+  }
+
+  /// Synthesizes [text] into an audio file using the platform TTS engine
+  /// (no model generation involved). Returns the file path on success,
+  /// null on failure. Android writes into the app files directory.
+  Future<String?> synthesizeToFile(String text, String fileName) async {
+    await _init();
+    try {
+      final name = fileName.endsWith('.wav') ? fileName : '$fileName.wav';
+      final result = await _tts.synthesizeToFile(text, name);
+      if (result == null) return null;
+      final docs = await getApplicationDocumentsDirectory();
+      final candidates = [
+        '${docs.path}/$name',
+        '/data/data/ca.dutiva.genai_assistant/files/$name',
+      ];
+      for (final path in candidates) {
+        final f = File(path);
+        if (await f.exists()) return f.path;
+      }
+      return null;
+    } catch (_) {
+      return null;
     }
   }
 
