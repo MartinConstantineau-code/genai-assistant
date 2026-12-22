@@ -1,4 +1,6 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../memory/memories_screen.dart';
 import '../../core/imagegen/image_gen_service.dart';
 
 import '../models/model_manager_screen.dart';
@@ -166,6 +168,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 12),
           const Divider(),
           const SizedBox(height: 16),
+          Text('Voice', style: Theme.of(context).textTheme.titleSmall),
+          _WakeWordSwitch(),
+          ListTile(
+            leading: const Icon(Icons.psychology_outlined),
+            title: const Text('Nova\'s memory'),
+            subtitle: const Text('Facts Nova remembers across chats'),
+            trailing: const Icon(Icons.chevron_right),
+            contentPadding: EdgeInsets.zero,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const MemoriesScreen(),
+                ),
+              );
+            },
+          ),
+          const SizedBox(height: 16),
           Text('Image generation',
               style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 8),
@@ -264,6 +283,49 @@ class _ImageGenSettingsState extends State<_ImageGenSettings> {
           },
         ),
       ],
+    );
+  }
+}
+
+
+/// Whether continuous voice mode only reacts to utterances starting with
+/// "Nova". Off = every utterance is sent as a message.
+class _WakeWordSwitch extends StatefulWidget {
+  @override
+  State<_WakeWordSwitch> createState() => _WakeWordSwitchState();
+}
+
+class _WakeWordSwitchState extends State<_WakeWordSwitch> {
+  bool _enabled = false;
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(() {
+        _enabled = prefs.getBool('voice_wake_word') ?? false;
+        _loaded = true;
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_loaded) return const SizedBox.shrink();
+    return SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Require "Nova" wake word'),
+      subtitle: const Text(
+        'In voice mode, only speak after saying Nova — anything else is ignored',
+      ),
+      value: _enabled,
+      onChanged: (v) async {
+        setState(() => _enabled = v);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('voice_wake_word', v);
+      },
     );
   }
 }

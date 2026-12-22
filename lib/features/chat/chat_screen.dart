@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/imagegen/image_gen_service.dart';
 
 import 'package:image_picker/image_picker.dart';
@@ -505,6 +506,20 @@ class _ComposerState extends State<_Composer> {
   final _speech = SpeechToText();
   bool _listening = false;
   bool _speechAvailable = false;
+  bool _wakeWordRequired = false;
+
+  static const wakeWordPrefKey = 'voice_wake_word';
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(
+        () => _wakeWordRequired = prefs.getBool(wakeWordPrefKey) ?? false,
+      );
+    });
+  }
 
   /// Continuous voice mode: once started, each finished utterance sends
   /// itself, the reply is spoken, and the microphone re-opens when the
@@ -556,7 +571,24 @@ class _ComposerState extends State<_Composer> {
         }
         if (result.finalResult) {
           _listening = false;
-          if (result.recognizedWords.trim().isNotEmpty) {
+          var words = result.recognizedWords.trim();
+          if (_wakeWordRequired && words.isNotEmpty) {
+            // Poor-man's wake word through the same recognizer: only
+            // utterances addressed to Nova become messages; everything
+            // else is ignored and the mic stays open.
+            final lower = words.toLowerCase();
+            final addressed = RegExp(r'^(hey|ok|okay)?\s*nova\b').firstMatch(lower);
+            if (addressed == null) words = '';
+            if (addressed != null) {
+              words = words.substring(addressed.end).trim();
+              if (words.startsWith(',')) words = words.substring(1).trim();
+              widget.controller.text = words;
+              widget.controller.selection = TextSelection.collapsed(
+                offset: words.length,
+              );
+            }
+          }
+          if (words.isNotEmpty) {
             _awaitingReply = true;
             widget.onSend();
             // Muted replies never fire the TTS completion handler — reopen
@@ -588,6 +620,49 @@ class _ComposerState extends State<_Composer> {
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
       child: Column(
         children: [
+          if (_voiceMode)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: GestureDetector(
+                      onTap: () async {
+                        // Barge-in: interrupt the spoken reply and reopen
+                        // the mic immediately.
+                        if (_awaitingReply) {
+                          await TtsService.instance.stop();
+                          _awaitingReply = false;
+                          if (!_listening) _startListening();
+                        }
+                      },
+                      child: Chip(
+                        avatar: Icon(
+                          _listening
+                              ? Icons.mic
+                              : _awaitingReply
+                                  ? Icons.volume_up
+                                  : Icons.more_horiz,
+                          size: 18,
+                        ),
+                        label: Text(
+                          _listening
+                              ? 'Listening…'
+                              : _awaitingReply
+                                  ? 'Nova is speaking — tap to interrupt'
+                                  : 'Voice mode on',
+                        ),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close),
+                    tooltip: 'Stop voice mode',
+                    onPressed: _toggleListening,
+                  ),
+                ],
+              ),
+            ),
           if (image != null)
             Align(
               alignment: Alignment.centerLeft,

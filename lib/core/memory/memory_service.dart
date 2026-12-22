@@ -56,6 +56,20 @@ class MemoryService {
     return 'forgot $removed memor${removed == 1 ? 'y' : 'ies'}';
   }
 
+  static Future<void> removeAt(int index) async {
+    await _load();
+    if (index < 0 || index >= _cache!.length) return;
+    _cache!.removeAt(index);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_key, _cache!);
+  }
+
+  static Future<void> clear() async {
+    _cache = [];
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_key);
+  }
+
   /// Formatted block for prompt injection, or empty when nothing is known.
   static Future<String> promptBlock() async {
     await _load();

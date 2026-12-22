@@ -220,16 +220,32 @@ class RagService {
       final hits = await index.search(
         query: EmbeddingInput.text(query),
         topK: topK,
-        threshold: 0.65,
+        threshold: 0.6,
       );
+      final queryWords = _contentWords(query);
       return [
         for (final h in hits)
-          RagHit(content: h.content, document: _docOf(h.metadata)),
+          if (h.similarity >= 0.75 ||
+              (h.similarity >= 0.6 &&
+                  queryWords.any((w) => _contentWords(h.content).contains(w))))
+            RagHit(
+              content: h.content,
+              document: _docOf(h.metadata),
+              similarity: h.similarity,
+            ),
       ];
     } catch (_) {
       return []; // retrieval failure must never break chat
     }
   }
+
+  /// Words of 4+ letters, lowercased — the cheap topical-overlap signal
+  /// that stops generic queries ("what do I like") from matching every
+  /// document in a small corpus.
+  static Set<String> _contentWords(String text) => {
+        for (final w in text.toLowerCase().split(RegExp('[^a-z]+')))
+          if (w.length >= 4) w,
+      };
 
   static String _docOf(String? metadata) {
     try {
@@ -248,8 +264,13 @@ class RagService {
 
 /// One retrieved chunk with its source document.
 class RagHit {
-  const RagHit({required this.content, required this.document});
+  const RagHit({
+    required this.content,
+    required this.document,
+    this.similarity = 0,
+  });
 
   final String content;
   final String document;
+  final double similarity;
 }
