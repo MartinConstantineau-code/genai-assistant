@@ -19,6 +19,7 @@ import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_screen.dart';
 import 'core/rag/rag_service.dart';
 import 'core/tts/tts_service.dart';
+import 'core/voice/background_wake.dart';
 import 'features/lock/lock_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/quickreply/quick_reply_screen.dart';
@@ -284,6 +285,7 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
       RoutineService.instance.scheduleAll();
     });
     ContactCareService.dailyCheck();
+    BackgroundWakeListener.instance.init();
     // Multi-device sync: merge the cloud copy into local history when
     // the user enabled it — union semantics, never destructive.
     SharedPreferences.getInstance().then((prefs) {

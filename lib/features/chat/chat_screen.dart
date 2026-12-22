@@ -37,6 +37,7 @@ import '../search/search_screen.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 import 'package:record/record.dart';
 import '../../core/voice/wake_word_service.dart';
+import '../../core/voice/background_wake.dart';
 
 import '../models/message.dart';
 import '../documents/documents_screen.dart';
@@ -1564,6 +1565,7 @@ class _ComposerState extends State<_Composer> {
   Future<void> _startWakeWordListener() async {
     if (_kwsActive || _voiceMode || !mounted) return;
     if (!await WakeWordService.instance.init()) return;
+    BackgroundWakeListener.instance.foregroundListenerActive = true;
     try {
       if (!await _kwsRecorder.hasPermission()) return;
       final stream = await _kwsRecorder.startStream(
@@ -1593,6 +1595,7 @@ class _ComposerState extends State<_Composer> {
   }
 
   Future<void> _stopWakeWordListener() async {
+    BackgroundWakeListener.instance.foregroundListenerActive = false;
     _kwsActive = false;
     try {
       await _kwsStream?.cancel();
@@ -1605,6 +1608,16 @@ class _ComposerState extends State<_Composer> {
     // Hand the mic from the spotter to the speech recognizer.
     await _stopWakeWordListener();
     if (!mounted || _voiceMode) return;
+    // Detection with the screen off / app backgrounded: relaunch the UI
+    // with the voice autostart flag instead of starting voice mode
+    // invisibly — the autostart pipeline fires when the activity resumes.
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != AppLifecycleState.resumed) {
+      const MethodChannel('nova/wakeservice')
+          .invokeMethod<void>('bringToFrontVoice')
+          .catchError((_) {});
+      return;
+    }
     setState(() {}); // show the voice chip waking
     await _toggleListening();
   }

@@ -91,6 +91,30 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nova/wakeservice")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "start" -> {
+                        val svc = Intent(this, NovaWakeService::class.java)
+                        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(svc) else startService(svc)
+                        result.success(true)
+                    }
+                    "stop" -> {
+                        stopService(Intent(this, NovaWakeService::class.java))
+                        result.success(true)
+                    }
+                    "bringToFrontVoice" -> {
+                        // Relaunch the activity with the voice autostart flag —
+                        // the existing consumeVoiceAutostart pipeline takes over.
+                        val open = Intent(this, MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                            .putExtra("voice", true)
+                        startActivity(open)
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nova/settings")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

@@ -20,6 +20,29 @@ import '../models/message.dart';
 import '../../core/rag/rag_service.dart';
 import 'history_store.dart';
 
+
+/// Raw exception strings are hostile UI copy ("Exception: ClientException:
+/// Connection closed..."). This maps the common ones to plain language.
+String friendlyError(Object e, String prefix) {
+  final raw = e.toString();
+  final lower = raw.toLowerCase();
+  if (lower.contains('socketexception') ||
+      lower.contains('connection closed') ||
+      lower.contains('failed host lookup')) {
+    return '$prefix — no network connection.';
+  }
+  if (lower.contains('out of memory') || lower.contains('oom')) {
+    return '$prefix — the device ran out of memory. Try a smaller model.';
+  }
+  if (lower.contains('cancelled') || lower.contains('canceled')) {
+    return '$prefix — cancelled.';
+  }
+  // Strip the noisy "Exception: " prefix chains, keep one line.
+  var clean = raw.replaceAll(RegExp(r'^(Exception: ?)+'), '').trim();
+  if (clean.length > 140) clean = '${clean.substring(0, 140)}…';
+  return '$prefix: $clean';
+}
+
 class ChatController extends ChangeNotifier {
   ChatController(this._inference);
 
@@ -391,7 +414,7 @@ class ChatController extends ChangeNotifier {
         );
       } catch (e) {
         initializing = false;
-        error = 'Backend setup failed: $e';
+        error = friendlyError(e, 'Model setup failed');
         messages.removeWhere((m) => m.id == pending.id);
         HistoryStore.instance.delete(pending.id);
         generating = false;
@@ -427,7 +450,7 @@ class ChatController extends ChangeNotifier {
         }
       }
     } catch (e) {
-      error = 'Inference failed: $e';
+      error = friendlyError(e, 'Inference failed');
     } finally {
       final i = messages.indexWhere((m) => m.id == pending.id);
       if (i >= 0) {
@@ -435,7 +458,14 @@ class ChatController extends ChangeNotifier {
         // behind; attach it so the bubble renders the image.
         final generated = ImageGenService.lastImagePath;
         ImageGenService.lastImagePath = null;
+        var finalText = messages[i].text;
+        if (finalText.trim().isEmpty && error != null) {
+          // Failed generations shouldn't leave ghost-empty bubbles — the
+          // bubble itself carries the problem, not just the banner.
+          finalText = '⚠ $error';
+        }
         messages[i] = messages[i].copyWith(
+          text: finalText,
           isStreaming: false,
           sources: sources,
           imagePath: generated,

@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'quiet_hours.dart';
 
+import 'dart:io';
+
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
@@ -36,6 +38,10 @@ class ReminderService {
 
   Future<bool> _initCore() async {
     if (_initialized) return true;
+    // Notifications are Android/iOS-only surfaces — on desktop the plugin
+    // throws when initialized without platform settings. Everything that
+    // depends on reminders simply no-ops instead of crashing the app.
+    if (!Platform.isAndroid && !Platform.isIOS) return false;
     tz_data.initializeTimeZones();
     const settings = InitializationSettings(
       android: AndroidInitializationSettings('@mipmap/ic_launcher'),
