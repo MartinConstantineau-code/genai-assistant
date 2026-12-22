@@ -59,6 +59,31 @@ class NovaWidgetProvider : AppWidgetProvider() {
                 )
             }
             views.setOnClickPendingIntent(R.id.widget_root, pending)
+
+            // Quick actions: voice drops straight into listening mode,
+            // briefing makes Nova generate the morning briefing on demand.
+            fun actionIntent(extra: String, requestCode: Int): PendingIntent {
+                val i = context.packageManager
+                    .getLaunchIntentForPackage(context.packageName)
+                    ?.apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        putExtra(extra, true)
+                    }
+                return PendingIntent.getActivity(
+                    context,
+                    requestCode,
+                    i,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+                )
+            }
+            views.setOnClickPendingIntent(
+                R.id.widget_btn_voice,
+                actionIntent("voice", 1),
+            )
+            views.setOnClickPendingIntent(
+                R.id.widget_btn_briefing,
+                actionIntent("briefing", 2),
+            )
             manager.updateAppWidget(id, views)
         }
     }

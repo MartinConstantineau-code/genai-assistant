@@ -37,4 +37,33 @@
         android:maxLines="4"
         android:ellipsize="end"
         android:textColor="#00695C" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="8dp"
+        android:gravity="center">
+        <TextView
+            android:id="@+id/widget_btn_voice"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="36dp"
+            android:gravity="center"
+            android:background="#00695C"
+            android:layout_marginEnd="4dp"
+            android:text="🎤 Voice"
+            android:textSize="13sp"
+            android:textColor="#FFFFFF" />
+        <TextView
+            android:id="@+id/widget_btn_briefing"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="36dp"
+            android:gravity="center"
+            android:background="#00897B"
+            android:layout_marginStart="4dp"
+            android:text="☀ Briefing"
+            android:textSize="13sp"
+            android:textColor="#FFFFFF" />
+    </LinearLayout>
 </LinearLayout>

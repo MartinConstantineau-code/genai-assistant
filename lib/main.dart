@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/backup/auto_backup_service.dart';
+import 'core/security/security_service.dart';
 import 'core/briefing/briefing_data.dart';
 import 'core/notifications/notification_log.dart';
 import 'core/notifications/reminder_service.dart';
@@ -14,6 +15,7 @@ import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_screen.dart';
 import 'core/rag/rag_service.dart';
 import 'core/tts/tts_service.dart';
+import 'features/lock/lock_screen.dart';
 import 'features/onboarding/onboarding_screen.dart';
 import 'features/settings/settings_controller.dart';
 import 'features/settings/settings_screen.dart';
@@ -52,11 +54,15 @@ class GenAiApp extends StatefulWidget {
 class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
   late ChatController _chat;
   late bool _showOnboarding = widget.showOnboarding;
+  bool _locked = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    SecurityService.isEnabled().then((enabled) {
+      if (enabled && mounted) setState(() => _locked = true);
+    });
     // A backup older than a day means the app died before pausing once —
     // refresh it now; after that, going to background keeps it current.
     AutoBackupService.backupIfStale();
@@ -73,21 +79,23 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
   /// Morning briefing: a tap on the daily notification — cold or warm —
   /// makes Nova generate a short spoken briefing as an assistant message
   /// (spoken automatically when speak-replies is on).
+  late final Future<String> Function() _briefingPrompt = () async {
+    final facts = await BriefingData.collect();
+    final factsBlock = facts.isEmpty
+        ? ''
+        : '\n\nFacts for today:\n$facts\nUse them naturally — do not '
+              'invent weather or events beyond these facts.';
+    return 'It is morning. Give the user their morning briefing: '
+        'greet them, say the date and day of the week, then cover each '
+        'section that appears in the facts — weather, calendar events, '
+        'pending reminders, headlines, markets — weaving in anything you '
+        'remember about them, and close with one sentence of '
+        'encouragement. Under 150 words, spoken style, no markdown.'
+        '$factsBlock';
+  };
+
   void _wireMorningBriefing() {
-    Future<String> buildPrompt() async {
-      final facts = await BriefingData.collect();
-      final factsBlock = facts.isEmpty
-          ? ''
-          : '\n\nFacts for today:\n$facts\nUse them naturally — do not '
-                'invent weather or events beyond these facts.';
-      return 'It is morning. Give the user their morning briefing: '
-          'greet them, say the date and day of the week, then cover each '
-          'section that appears in the facts — weather, calendar events, '
-          'pending reminders, headlines, markets — weaving in anything you '
-          'remember about them, and close with one sentence of '
-          'encouragement. Under 150 words, spoken style, no markdown.'
-          '$factsBlock';
-    }
+    Future<String> buildPrompt() => _briefingPrompt();
 
     ReminderService.instance.responses.listen((r) async {
       if (r.payload == ReminderService.briefingPayload) {
@@ -141,8 +149,15 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
   static const _widgetChannel = MethodChannel('nova/widget');
 
   void _wireVoiceAutostart() {
+    Future<void> runBriefing() async {
+      NotificationLog.add('briefing', 'Briefing from widget');
+      await _chat.newConversation();
+      _chat.generateSystem(await _briefingPrompt());
+    }
+
     _widgetChannel.setMethodCallHandler((call) async {
       if (call.method == 'voiceStart') _chat.triggerVoiceAutostart();
+      if (call.method == 'briefingStart') runBriefing();
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
@@ -150,6 +165,10 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
           'consumeVoiceAutostart',
         );
         if (voice ?? false) _chat.triggerVoiceAutostart();
+        final briefing = await _widgetChannel.invokeMethod<bool>(
+          'consumeBriefing',
+        );
+        if (briefing ?? false) runBriefing();
       } catch (_) {} // no channel off-Android
     });
   }
@@ -174,6 +193,12 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused) {
       AutoBackupService.backupNow();
+      // App-lock re-engages whenever Nova leaves the foreground.
+      SecurityService.isEnabled().then((enabled) {
+        if (enabled && mounted && !_locked) {
+          setState(() => _locked = true);
+        }
+      });
     }
   }
 
@@ -202,7 +227,9 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
         DefaultMaterialLocalizations.delegate,
         DefaultWidgetsLocalizations.delegate,
       ],
-      home: _showOnboarding
+      home: _locked
+          ? LockScreen(onUnlocked: () => setState(() => _locked = false))
+          : _showOnboarding
           ? OnboardingScreen(
               settings: widget.settings,
               onDone: () {

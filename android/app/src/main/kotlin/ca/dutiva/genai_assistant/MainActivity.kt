@@ -1,11 +1,12 @@
 package ca.dutiva.genai_assistant
 
 import android.content.Intent
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
-class MainActivity : FlutterActivity() {
+// FragmentActivity base is required by local_auth for biometric prompts.
+class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -30,6 +31,11 @@ class MainActivity : FlutterActivity() {
                         if (voice) intent?.removeExtra("voice")
                         result.success(voice)
                     }
+                    "consumeBriefing" -> {
+                        val briefing = intent?.getBooleanExtra("briefing", false) == true
+                        if (briefing) intent?.removeExtra("briefing")
+                        result.success(briefing)
+                    }
                     else -> result.notImplemented()
                 }
             }
@@ -45,6 +51,10 @@ class MainActivity : FlutterActivity() {
         ) {
             channel?.invokeMethod("voiceStart", null)
             intent.removeExtra("voice")
+        }
+        if (intent.getBooleanExtra("briefing", false)) {
+            channel?.invokeMethod("briefingStart", null)
+            intent.removeExtra("briefing")
         }
     }
 }

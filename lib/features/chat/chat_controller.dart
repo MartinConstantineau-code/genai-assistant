@@ -226,9 +226,7 @@ class ChatController extends ChangeNotifier {
     if (trimmed.isNotEmpty) _trackPrompt(trimmed);
     const genericTitles = {'New conversation', 'Conversation'};
     if (genericTitles.contains(conversationTitle) && trimmed.isNotEmpty) {
-      conversationTitle = trimmed.length > 40
-          ? '${trimmed.substring(0, 40)}…'
-          : trimmed;
+      conversationTitle = smartTitle(trimmed);
       HistoryStore.instance.upsertConversation(
         conversationId,
         conversationTitle,
@@ -513,6 +511,45 @@ class ChatController extends ChangeNotifier {
     // switching conversations, since the engine owns its transcript.
     await _inference.resetContext(replay: List.unmodifiable(messages));
     notifyListeners();
+  }
+
+  /// Heuristic conversation title from the first user message: strips
+  /// question scaffolding and filler, capitalizes, truncates at a word
+  /// boundary. Cheap and deterministic — a model-generated title would
+  /// cost an extra inference turn inside the user's context.
+  static String smartTitle(String text) {
+    var t = text.trim().replaceAll('\n', ' ');
+    t = t.replaceFirst(
+      RegExp(
+        r'^(hey nova,?|please|can you|could you|would you|what is|what are|'
+        r"what's|whats|how do i|how can i|how to|tell me|explain|why is|"
+        r'why are|when is|where is)\s+',
+        caseSensitive: false,
+      ),
+      '',
+    );
+    t = t.trim();
+    if (t.isEmpty) t = text.trim();
+    if (t.length > 40) {
+      final cut = t.substring(0, 40);
+      final lastSpace = cut.lastIndexOf(' ');
+      t = '${lastSpace > 20 ? cut.substring(0, lastSpace) : cut}…';
+    }
+    if (t.endsWith('?')) t = t.substring(0, t.length - 1);
+    return t.isEmpty
+        ? 'Conversation'
+        : t[0].toUpperCase() + t.substring(1);
+  }
+
+  /// On-demand summary of the current conversation, generated as a
+  /// system turn — appears in the chat like a briefing does.
+  Future<void> summarize() async {
+    if (generating) return;
+    await generateSystem(
+      'Summarize this conversation so far in 3-5 short bullet points: '
+      'what was asked, what was answered, anything left open. '
+      'Use plain sentences, no markdown headers.',
+    );
   }
 
   /// Plain-text transcript for copy/export.

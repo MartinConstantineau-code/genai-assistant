@@ -11,6 +11,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
+import '../../core/transcription/transcription_service.dart';
+
 import '../../core/tts/tts_service.dart';
 
 import 'package:flutter/services.dart';
@@ -98,8 +100,13 @@ class _ChatScreenState extends State<ChatScreen> {
     final dir = await getApplicationDocumentsDirectory();
     final notes = Directory('${dir.path}/voicenotes')..createSync();
     final path =
-        '${notes.path}/note_${DateTime.now().millisecondsSinceEpoch}.m4a';
-    await recorder.start(const RecordConfig(), path: path);
+        '${notes.path}/note_${DateTime.now().millisecondsSinceEpoch}.wav';
+    // WAV (pcm16): sherpa-onnx reads wave files directly, so the voice
+    // note can be transcribed on-device without an audio decode step.
+    await recorder.start(
+      const RecordConfig(encoder: AudioEncoder.wav),
+      path: path,
+    );
     if (!mounted) {
       await recorder.dispose();
       return;
@@ -136,6 +143,29 @@ class _ChatScreenState extends State<ChatScreen> {
         _pendingAttachmentPath = path;
         _pendingAttachmentName = 'Voice note';
         _pendingAttachmentType = 'voice';
+      });
+      // Transcribe on-device in the background; the transcript lands in
+      // the composer as editable text so nothing is sent unreviewed.
+      // First use downloads the whisper model (~75MB) with progress.
+      final transcription = TranscriptionService.instance.transcribe(path);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Transcribing voice note…'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+      transcription.then((text) {
+        if (!mounted || text.isEmpty) return;
+        if (_input.text.trim().isEmpty) {
+          setState(() {
+            _input.text = text;
+            _input.selection = TextSelection.collapsed(
+              offset: text.length,
+            );
+          });
+        }
       });
     } else {
       try {
@@ -260,7 +290,7 @@ class _ChatScreenState extends State<ChatScreen> {
     if (saved == true) {
       await c.setInstructions(ctrl.text);
     }
-    ctrl.dispose();
+    // Not disposed — see settings: disposing during route-out crashes.
   }
 
   @override
@@ -611,6 +641,8 @@ class _ChatScreenState extends State<ChatScreen> {
                     );
                   } else if (v == 'instructions') {
                     _editInstructions();
+                  } else if (v == 'summarize') {
+                    widget.controller.summarize();
                   }
                 },
                 itemBuilder: (context) => const [
@@ -626,6 +658,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   PopupMenuItem(
                     value: 'instructions',
                     child: Text('Chat instructions'),
+                  ),
+                  PopupMenuItem(
+                    value: 'summarize',
+                    child: Text('Summarize this chat'),
                   ),
                 ],
               ),

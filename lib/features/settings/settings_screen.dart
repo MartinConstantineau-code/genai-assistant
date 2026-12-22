@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../core/security/security_service.dart';
 
 import '../../core/backup/auto_backup_service.dart';
 import '../../core/backup/drive_backup_service.dart';
@@ -280,9 +281,52 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const _AutoBackupTile(),
           const _DriveBackupTile(),
+          const SizedBox(height: 16),
+          Text('Security', style: Theme.of(context).textTheme.titleSmall),
+          const _AppLockTile(),
+          const _PanicWipeTile(),
         ],
       ),
     );
+  }
+
+  /// Small passphrase prompt shared by export encryption and import
+  /// decryption. Returns null when cancelled, possibly-empty string otherwise.
+  static Future<String?> _askPassphrase(
+    BuildContext context, {
+    required String title,
+    required String hint,
+  }) async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          autofocus: true,
+          decoration: InputDecoration(
+            hintText: hint,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    // Deliberately not disposed: the dialog route is still animating out
+    // when this returns, and disposing early crashes the framework
+    // (_dependents.isEmpty assertion). The controller is short-lived.
+    return ok == true ? ctrl.text : null;
   }
 
   /// Shared restore logic for both file import and Drive restore.
@@ -311,11 +355,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
         'memories': memories,
         'conversations': conversations,
       };
+      var json = const JsonEncoder.withIndent('  ').convert(payload);
+      var filename = 'nova_export.json';
+      // Optional encryption: a passphrase turns the export into an
+      // AES-encrypted envelope that import can detect and unwrap.
+      if (context.mounted) {
+        final passphrase = await _askPassphrase(
+          context,
+          title: 'Encrypt export?',
+          hint: 'Passphrase (empty = no encryption)',
+        );
+        if (passphrase != null && passphrase.isNotEmpty) {
+          json = SecurityService.encryptExport(json, passphrase);
+          filename = 'nova_export_encrypted.json';
+        }
+      }
       final dir = await getTemporaryDirectory();
-      final file = File('${dir.path}/nova_export.json');
-      await file.writeAsString(
-        const JsonEncoder.withIndent('  ').convert(payload),
-      );
+      final file = File('${dir.path}/$filename');
+      await file.writeAsString(json);
       await SharePlus.instance.share(
         ShareParams(files: [XFile(file.path)], subject: 'Nova data export'),
       );
@@ -336,7 +393,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
       final path = picked?.files.single.path;
       if (path == null) return; // cancelled
-      final payload = jsonDecode(await File(path).readAsString());
+      var content = await File(path).readAsString();
+      if (SecurityService.isEncryptedExport(content)) {
+        if (!context.mounted) return;
+        final passphrase = await _askPassphrase(
+          context,
+          title: 'Encrypted backup',
+          hint: 'Passphrase',
+        );
+        if (passphrase == null || passphrase.isEmpty) return;
+        try {
+          content = SecurityService.decryptExport(content, passphrase);
+        } catch (_) {
+          messenger.showSnackBar(
+            const SnackBar(content: Text('Wrong passphrase or corrupt file')),
+          );
+          return;
+        }
+      }
+      final payload = jsonDecode(content);
       if (payload is! Map || payload['conversations'] is! List) {
         messenger.showSnackBar(
           const SnackBar(content: Text('Not a Nova export file')),
@@ -1325,6 +1400,181 @@ class _PersonalityEditorState extends State<_PersonalityEditor> {
           style: Theme.of(context).textTheme.bodySmall,
         ),
       ],
+    );
+  }
+}
+
+/// App-lock setup: choose a PIN (biometric can be layered on top in
+/// system settings presence). Toggling off requires the current PIN.
+class _AppLockTile extends StatefulWidget {
+  const _AppLockTile();
+
+  @override
+  State<_AppLockTile> createState() => _AppLockTileState();
+}
+
+class _AppLockTileState extends State<_AppLockTile> {
+  bool _enabled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    SecurityService.isEnabled().then((v) {
+      if (mounted) setState(() => _enabled = v);
+    });
+  }
+
+  Future<String?> _pinDialog({
+    required String title,
+    String confirm = '',
+  }) async {
+    final ctrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: ctrl,
+          obscureText: true,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          maxLength: 8,
+          decoration: InputDecoration(
+            hintText: confirm.isEmpty ? 'PIN (4–8 digits)' : confirm,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
+    // Deliberately not disposed: the dialog route is still animating out
+    // when this returns, and disposing early crashes the framework
+    // (_dependents.isEmpty assertion). The controller is short-lived.
+    return ok == true ? ctrl.text : null;
+  }
+
+  Future<void> _toggle(bool want) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (want) {
+      final pin = await _pinDialog(title: 'Choose a PIN');
+      if (pin == null || pin.length < 4) {
+        if (pin != null) {
+          messenger.showSnackBar(
+            const SnackBar(content: Text('PIN must be at least 4 digits')),
+          );
+        }
+        return;
+      }
+      final again = await _pinDialog(
+        title: 'Confirm PIN',
+        confirm: 'Re-enter the same PIN',
+      );
+      if (again != pin) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('PINs did not match')),
+        );
+        return;
+      }
+      await SecurityService.setPin(pin);
+      setState(() => _enabled = true);
+    } else {
+      final pin = await _pinDialog(title: 'Enter PIN to disable');
+      if (pin == null) return;
+      if (!await SecurityService.checkPin(pin)) {
+        messenger.showSnackBar(const SnackBar(content: Text('Wrong PIN')));
+        return;
+      }
+      await SecurityService.disable();
+      setState(() => _enabled = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SwitchListTile(
+      secondary: const Icon(Icons.lock_outline),
+      title: const Text('App lock'),
+      subtitle: const Text(
+        'PIN + biometric unlock when Nova opens or returns',
+      ),
+      contentPadding: EdgeInsets.zero,
+      value: _enabled,
+      onChanged: _toggle,
+    );
+  }
+}
+
+/// Panic-clear: wipe every trace of user data after a double confirm.
+class _PanicWipeTile extends StatelessWidget {
+  const _PanicWipeTile();
+
+  Future<void> _confirm(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final first = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Erase all data?'),
+        content: const Text(
+          'Every conversation, memory, reminder, document and setting '
+          'will be permanently deleted. Downloaded models are kept '
+          '(they contain no personal data).',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Erase everything'),
+          ),
+        ],
+      ),
+    );
+    if (first != true || !context.mounted) return;
+    final second = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Are you absolutely sure?'),
+        content: const Text('This cannot be undone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Yes, erase'),
+          ),
+        ],
+      ),
+    );
+    if (second != true) return;
+    await SecurityService.wipeAll();
+    messenger.showSnackBar(
+      const SnackBar(content: Text('All data erased — restart Nova')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.delete_forever_outlined, color: Colors.red),
+      title: const Text('Erase all data', style: TextStyle(color: Colors.red)),
+      subtitle: const Text('Panic-clear every trace, double-confirmed'),
+      contentPadding: EdgeInsets.zero,
+      onTap: () => _confirm(context),
     );
   }
 }
