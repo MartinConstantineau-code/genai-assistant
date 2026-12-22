@@ -48,3 +48,23 @@ emulator — these are the paths only a physical phone can prove. Roughly
 
 ## Battery reality check
 - [ ] Use Nova normally for a day — no unusual drain in Settings → Battery
+
+## New since batch 6-9 (added for this round of testing)
+- [ ] **External API**: install any automation app (Tasker/MacroDroid), fire intent `ca.dutiva.genai_assistant.ASK` with extra `prompt` — Nova opens with the prompt sent; a `RESPONSE` broadcast returns the reply
+- [ ] **NFC/deep link**: open `nova://ask?q=hello` from a browser/QR scanner — Nova runs the prompt
+- [ ] **Achievements**: send your first message — 🏆 celebration notification; drawer → Achievements shows it unlocked
+- [ ] **Accessibility**: Settings → Accessibility — high contrast visibly changes the theme; text-size slider scales all text live
+- [ ] **Share as image**: overflow menu → Share as image — card renders, share sheet opens
+- [ ] **Audio summary**: overflow → Audio summary — wav file is generated and shareable (verify it plays)
+- [ ] **Wake word (big one)**: Settings → Voice → Always-on wake word ON (downloads 17MB once). With chat open, say "hey Nova" — voice mode starts hands-free. Then lock the screen / background the app with the persistent "Nova is listening" notification present, say "hey Nova" — app should relaunch into voice mode
+- [ ] **Device control tools**: "set volume to 50%", "open wifi settings", "set brightness to 80%" (grants WRITE_SETTINGS once)
+- [ ] **Document Q&A**: import a PDF, ask about page 2 — answer cites "p.2" style page numbers
+- [ ] **Multi-device sync** (needs the Google Cloud registration): two devices merge conversations through Drive
+- [ ] **Routines chaining**: "every weekday at 8am check my calendar and if there is a morning meeting remind me to leave 30 minutes before" — verify the routine is created and inspect it in Settings → Routines
+- [ ] **Battery profiling**: after some use, Settings → Usage insights — tok/s and avg battery per reply show real numbers
+
+## Known ceilings (don't report as bugs)
+- Image generation is text-to-image only — no editing of existing images
+- Voice notes transcribe after recording, not in real time
+- Briefing alarms are battery-friendly inexact — can fire several minutes late under doze
+- Lockscreen widgets impossible on modern Android — the screen saver is the closest surface

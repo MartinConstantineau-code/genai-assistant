@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -44,10 +45,32 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
 
   int _selected = 0;
 
+  /// LiteRT-LM (.litertlm) bundles only run on Android/iOS — everywhere
+  /// else llama.cpp runs GGUF files. On web/desktop the vision choice is
+  /// hidden rather than failing at first use.
+  List<int> get _allowed {
+    if (kIsWeb) {
+      return [
+        for (var i = 0; i < _choices.length; i++)
+          if (_choices[i].url.endsWith('.gguf')) i,
+      ];
+    }
+    if (defaultTargetPlatform != TargetPlatform.android &&
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return [
+        for (var i = 0; i < _choices.length; i++)
+          if (_choices[i].url.endsWith('.gguf')) i,
+      ];
+    }
+    return List.generate(_choices.length, (i) => i);
+  }
+
   Future<void> _finish() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(OnboardingScreen.prefKey, true);
-    await widget.settings.update(modelUrl: _choices[_selected].url);
+    final allowed = _allowed;
+    final pick = allowed.contains(_selected) ? _selected : allowed.last;
+    await widget.settings.update(modelUrl: _choices[pick].url);
     widget.onDone();
   }
 
@@ -102,7 +125,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               onChanged: (v) => setState(() => _selected = v ?? 0),
               child: Column(
                 children: [
-                  for (var i = 0; i < _choices.length; i++)
+                  for (final i in _allowed)
                     RadioListTile<int>(
                       value: i,
                       title: Text(_choices[i].label),

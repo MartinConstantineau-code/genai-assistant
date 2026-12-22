@@ -184,13 +184,6 @@ class NovaTools {
       },
     ),
     const Tool(
-      name: 'list_routines',
-      description:
-          "List the user's recurring automations with their schedules. "
-          'Use when the user asks what routines exist.',
-      parameters: {'type': 'object', 'properties': <String, dynamic>{}},
-    ),
-    const Tool(
       name: 'delete_routine',
       description:
           'Delete a recurring automation by its prompt text. Use when the '
@@ -578,20 +571,6 @@ class NovaTools {
           'instruction':
               'Execute this saved automation task right now: ${match.first.prompt}',
         };
-      case 'list_routines':
-        final routines = await RoutineService.all();
-        return {
-          'routines': [
-            for (final r in routines)
-              {
-                'prompt': r.prompt,
-                'at':
-                    '${r.hour.toString().padLeft(2, '0')}:${r.minute.toString().padLeft(2, '0')}',
-                'weekdays': r.weekdays,
-                'enabled': r.enabled,
-              },
-          ],
-        };
       case 'delete_routine':
         final needle = (args['prompt_contains'] ?? '').toString().toLowerCase();
         final routines = await RoutineService.all();
@@ -907,7 +886,7 @@ class NovaTools {
       await AndroidIntent(
         action: 'android.intent.action.SENDTO',
         data:
-            'smsto:\$number?body=\${Uri.encodeComponent(message)}',
+            'smsto:$number?body=${Uri.encodeComponent(message)}',
       ).launch();
       // The body must ride the SMS URI as a query on the data string;
       // android intent encoding differs per device — fallback below.
@@ -916,7 +895,7 @@ class NovaTools {
     try {
       await AndroidIntent(
         action: 'android.intent.action.SENDTO',
-        data: 'smsto:\$number',
+        data: 'smsto:$number',
         arguments: {'sms_body': message},
       ).launch();
       return {'drafted': message, 'to': c.displayName};
@@ -932,7 +911,7 @@ class NovaTools {
     try {
       await AndroidIntent(
         action: 'android.intent.action.DIAL',
-        data: 'tel:\${c.phones.first.number}',
+        data: 'tel:${c.phones.first.number}',
       ).launch();
       return {'dialing': c.displayName, 'number': c.phones.first.number};
     } catch (_) {
@@ -966,7 +945,7 @@ class NovaTools {
         if (days <= 30) {
           out.add({
             'name': c.displayName ?? 'Unknown',
-            'birthday': '\${ev.month}/\${ev.day}',
+            'birthday': '${ev.month}/${ev.day}',
             'in_days': days,
           });
         }

@@ -463,6 +463,13 @@ class ChatController extends ChangeNotifier {
           // Failed generations shouldn't leave ghost-empty bubbles — the
           // bubble itself carries the problem, not just the banner.
           finalText = '⚠ $error';
+        } else if (finalText.trim().isEmpty && generated == null) {
+          // A generation can also end empty without throwing — typically a
+          // small model looping on tool calls until the turn cap. Never
+          // leave a ghost-empty bubble.
+          finalText =
+              "⚠ I couldn't produce a reply — the model may be too small "
+              'for this request. Try rephrasing, or a larger model in Settings.';
         }
         messages[i] = messages[i].copyWith(
           text: finalText,

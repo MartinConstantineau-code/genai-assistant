@@ -20,8 +20,6 @@ class WakeWordService {
       'https://github.com/k2-fsa/sherpa-onnx/releases/download/kws-models';
   static const _tar =
       'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01.tar.bz2';
-  static const _dir =
-      'sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01';
   static const _enc =
       'encoder-epoch-12-avg-2-chunk-16-left-64.int8.onnx';
   static const _dec =

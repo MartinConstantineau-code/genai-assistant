@@ -23,7 +23,6 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import '../../core/vision/vision_service.dart';
 import 'package:share_plus/share_plus.dart';
-import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import '../media/media_screen.dart';
@@ -35,7 +34,6 @@ import 'history_store.dart';
 import '../search/search_screen.dart';
 
 import 'package:speech_to_text/speech_to_text.dart';
-import 'package:record/record.dart';
 import '../../core/voice/wake_word_service.dart';
 import '../../core/voice/background_wake.dart';
 
