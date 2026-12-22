@@ -209,6 +209,12 @@ class ChatController extends ChangeNotifier {
         imageBytes: imageBytes,
       )) {
         buffer.write(token);
+        // Belt and braces: stray trailing install-progress events can
+        // re-arm the banner after initialization; the first token means
+        // the model is loaded, so the banner is wrong from here on.
+        if (downloadProgress != null) {
+          downloadProgress = null;
+        }
         final i = messages.indexWhere((m) => m.id == pending.id);
         if (i >= 0) {
           messages[i] = messages[i].copyWith(text: buffer.toString());

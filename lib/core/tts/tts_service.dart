@@ -34,8 +34,22 @@ class TtsService {
     _initialized = true;
   }
 
+  /// Replies render as markdown; spoken aloud the markers are noise
+  /// ("asterisk asterisk"), so reduce to plain text first.
+  static String stripMarkdown(String input) => input
+      .replaceAll(RegExp(r'```[\s\S]*?```'), ' code block ')
+      .replaceAllMapped(RegExp(r'`([^`]*)`'), (m) => '${m[1]}')
+      .replaceAllMapped(RegExp(r'\*\*([^*]*)\*\*'), (m) => '${m[1]}')
+      .replaceAllMapped(RegExp(r'\*([^*]*)\*'), (m) => '${m[1]}')
+      .replaceAll(RegExp(r'^#+\s*', multiLine: true), '')
+      .replaceAll(RegExp(r'^\s*[-*]\s+', multiLine: true), '')
+      .replaceAllMapped(
+        RegExp(r'\[([^\]]*)\]\([^)]*\)'),
+        (m) => '${m[1]}',
+      );
+
   Future<void> speak(String text) async {
-    final clean = text.trim();
+    final clean = stripMarkdown(text.trim());
     if (clean.isEmpty) return;
     await _init();
     await _tts.stop();

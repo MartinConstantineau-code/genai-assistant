@@ -1,7 +1,20 @@
 # GenAI Assistant
 
-Local-first, cross-platform GenAI chat app. Android-first release target;
-single Flutter codebase also builds for Linux, web, iOS, Windows, macOS.
+Local-first, cross-platform GenAI chat app. Android-first release target.
+
+## Platform support (validated 2026-12)
+
+| Platform | Status |
+| --- | --- |
+| Android arm64 (phones) | Primary target — everything works: chat, vision, voice, tools, RAG, image generation |
+| Android x86_64 (emulator) | UI and llama.cpp GGUF chat work; LiteRT-LM/vision and image generation have no x86 runtime (upstream limitation) |
+| Linux x64 | Builds and runs. Inference needs glibc ≥ 2.38 (Ubuntu 24.04+): llamadart's prebuilt binaries require it — on Ubuntu 22.04 the model load fails with `GLIBC_2.38 not found` |
+| iOS / macOS | Not validated — no Apple hardware in the build environment. Image generation explicitly unsupported upstream (no companion package) |
+| Web / Windows | Not validated; the app depends on dart:io-native runtimes |
+
+**Image generation note:** first use downloads SD-Turbo + TAESD (~700MB)
+with no progress UI yet; a 512px one-step image takes ~13s on a Galaxy S24
+CPU — minutes on weaker phones.
 
 ## Design rules
 
