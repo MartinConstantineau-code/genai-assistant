@@ -77,7 +77,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Assistant'),
+        title: Text(widget.controller.conversationTitle),
         actions: [
           IconButton(
             icon: Icon(
@@ -93,11 +93,50 @@ class _ChatScreenState extends State<ChatScreen> {
               onPressed: widget.onOpenSettings,
             ),
           IconButton(
-            icon: const Icon(Icons.delete_outline),
-            tooltip: 'Clear conversation',
-            onPressed: widget.controller.clear,
+            icon: const Icon(Icons.edit_outlined),
+            tooltip: 'New conversation',
+            onPressed: widget.controller.newConversation,
           ),
         ],
+      ),
+      drawer: Drawer(
+        child: SafeArea(
+          child: AnimatedBuilder(
+            animation: widget.controller,
+            builder: (context, _) {
+              final convs = widget.controller.conversations;
+              return ListView(
+                children: [
+                  const ListTile(
+                    title: Text(
+                      'Conversations',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                  const Divider(),
+                  for (final c in convs)
+                    ListTile(
+                      title: Text(
+                        c.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      selected: c.id == widget.controller.conversationId,
+                      trailing: IconButton(
+                        icon: const Icon(Icons.delete_outline, size: 20),
+                        onPressed: () =>
+                            widget.controller.deleteConversation(c.id),
+                      ),
+                      onTap: () {
+                        widget.controller.switchTo(c.id);
+                        Navigator.of(context).pop();
+                      },
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
       ),
       body: SafeArea(
         child: AnimatedBuilder(

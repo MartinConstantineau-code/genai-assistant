@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/inference/inference_service.dart';
 import '../models/message.dart';
@@ -9,30 +10,91 @@ import 'history_store.dart';
 class ChatController extends ChangeNotifier {
   ChatController(this._inference);
 
+  static const _kActiveConversation = 'active_conversation';
+
   final InferenceService _inference;
 
   final List<ChatMessage> messages = [];
+  List<ConversationMeta> conversations = [];
+  String conversationId = '';
+  String conversationTitle = 'New conversation';
   bool generating = false;
   int? downloadProgress;
   String? error;
   int _counter = 0;
 
-  Future<void> loadHistory() async {
-    final stored = await HistoryStore.instance.load();
-    if (stored.isEmpty) return;
-    messages.addAll(stored);
-    _counter = stored.length;
-    notifyListeners();
-  }
-
-  void _persist(ChatMessage m) {
-    HistoryStore.instance.upsert(m, messages.indexWhere((x) => x.id == m.id));
-  }
-
   /// Called once when an assistant reply finishes streaming.
   void Function(String text)? onReplyComplete;
 
   Future<void> disposeService() => _inference.dispose();
+
+  Future<void> loadHistory() async {
+    conversations = await HistoryStore.instance.loadConversations();
+    final prefs = await SharedPreferences.getInstance();
+    var active = prefs.getString(_kActiveConversation) ?? '';
+    if (active.isEmpty && conversations.isNotEmpty) {
+      active = conversations.first.id;
+    }
+    if (active.isEmpty) {
+      await newConversation(notify: false);
+    } else {
+      await switchTo(active, notify: false);
+    }
+    notifyListeners();
+  }
+
+  Future<void> newConversation({bool notify = true}) async {
+    conversationId = 'conv_${DateTime.now().millisecondsSinceEpoch}';
+    conversationTitle = 'New conversation';
+    messages.clear();
+    error = null;
+    _counter = 0;
+    await HistoryStore.instance.upsertConversation(
+      conversationId,
+      conversationTitle,
+    );
+    conversations = await HistoryStore.instance.loadConversations();
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kActiveConversation, conversationId);
+    if (notify) notifyListeners();
+  }
+
+  Future<void> switchTo(String id, {bool notify = true}) async {
+    conversationId = id;
+    messages
+      ..clear()
+      ..addAll(await HistoryStore.instance.load(id));
+    _counter = messages.length;
+    error = null;
+    final meta = conversations.where((c) => c.id == id);
+    conversationTitle = meta.isEmpty ? 'Conversation' : meta.first.title;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kActiveConversation, id);
+    if (notify) notifyListeners();
+  }
+
+  Future<void> deleteConversation(String id) async {
+    await HistoryStore.instance.deleteConversation(id);
+    conversations = await HistoryStore.instance.loadConversations();
+    if (id == conversationId) {
+      if (conversations.isNotEmpty) {
+        await switchTo(conversations.first.id);
+      } else {
+        await newConversation();
+      }
+      return;
+    }
+    notifyListeners();
+  }
+
+  void _persist(ChatMessage m) {
+    HistoryStore.instance.upsert(
+      m,
+      conversationId,
+      messages.indexWhere((x) => x.id == m.id),
+    );
+    HistoryStore.instance.touchConversation(conversationId);
+  }
 
   Future<void> send(String prompt, {String? imagePath}) async {
     final trimmed = prompt.trim();
@@ -42,7 +104,7 @@ class ChatController extends ChangeNotifier {
     generating = true;
     messages.add(
       ChatMessage(
-        id: 'u${_counter++}',
+        id: '${conversationId}_u${_counter++}',
         role: MessageRole.user,
         text: trimmed,
         createdAt: DateTime.now(),
@@ -50,7 +112,7 @@ class ChatController extends ChangeNotifier {
       ),
     );
     final pending = ChatMessage(
-      id: 'a${_counter++}',
+      id: '${conversationId}_a${_counter++}',
       role: MessageRole.assistant,
       text: '',
       createdAt: DateTime.now(),
@@ -58,6 +120,17 @@ class ChatController extends ChangeNotifier {
     );
     messages.add(pending);
     _persist(messages[messages.length - 2]);
+    const genericTitles = {'New conversation', 'Conversation'};
+    if (genericTitles.contains(conversationTitle) && trimmed.isNotEmpty) {
+      conversationTitle = trimmed.length > 40
+          ? '${trimmed.substring(0, 40)}…'
+          : trimmed;
+      HistoryStore.instance.upsertConversation(
+        conversationId,
+        conversationTitle,
+      );
+      conversations = await HistoryStore.instance.loadConversations();
+    }
     notifyListeners();
 
     if (!await _inference.isReady()) {
@@ -115,13 +188,6 @@ class ChatController extends ChangeNotifier {
 
   void dismissError() {
     error = null;
-    notifyListeners();
-  }
-
-  void clear() {
-    messages.clear();
-    error = null;
-    HistoryStore.instance.clear();
     notifyListeners();
   }
 }

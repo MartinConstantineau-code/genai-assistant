@@ -16,7 +16,7 @@ void main() {
     await tester.tap(find.byIcon(Icons.send));
     await tester.pump();
 
-    expect(find.text('hello'), findsOneWidget);
+    expect(find.text('hello'), findsAtLeastNWidgets(1));
 
     await tester.pumpAndSettle();
     expect(find.textContaining('local mock response'), findsOneWidget);

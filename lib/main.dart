@@ -64,7 +64,7 @@ class _GenAiAppState extends State<GenAiApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'GenAI Assistant',
+      title: 'Nova',
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
       ),
