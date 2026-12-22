@@ -4,6 +4,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
+import '../briefing/briefing_data.dart';
 import '../tts/tts_service.dart';
 
 /// Schedules local reminder notifications. Initialized lazily on first use —
@@ -89,6 +90,7 @@ class ReminderService {
     Timer(Duration(milliseconds: (minutes * 60000).round()), () {
       TtsService.instance.speak('Reminder: $text');
     });
+    BriefingData.trackReminder(text, when.toLocal());
     return {
       'status': 'reminder scheduled',
       'text': text,

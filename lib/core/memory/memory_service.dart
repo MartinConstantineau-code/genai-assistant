@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Persistent memory of user facts and preferences across chats.
@@ -26,7 +28,25 @@ class MemoryService {
     if (_cache != null) return;
     try {
       final prefs = await SharedPreferences.getInstance();
-      _cache = prefs.getStringList(_key) ?? [];
+      // Stored as a JSON string, not a string list: the plugin's legacy
+      // string-list encoding can serialize single-element lists in a form
+      // its own decoder whitelist rejects, which then breaks every prefs
+      // read in the app.
+      final raw = prefs.getString(_key);
+      if (raw != null) {
+        _cache = (jsonDecode(raw) as List).map((e) => e.toString()).toList();
+        return;
+      }
+      // One-time migration from the legacy string-list format.
+      try {
+        final legacy = prefs.getStringList(_key);
+        if (legacy != null) {
+          _cache = legacy;
+          await _persist();
+          return;
+        }
+      } catch (_) {}
+      _cache = [];
     } catch (_) {
       // Plugin unavailable (tests, unsupported platforms) — memory
       // degrades to empty rather than breaking chat.
@@ -79,7 +99,7 @@ class MemoryService {
   static Future<void> _persist() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setStringList(_key, _cache!);
+      await prefs.setString(_key, jsonEncode(_cache!));
     } catch (_) {}
   }
 

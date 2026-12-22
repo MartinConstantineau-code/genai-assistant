@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/backup/auto_backup_service.dart';
+import 'core/briefing/briefing_data.dart';
 import 'core/notifications/reminder_service.dart';
 import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_screen.dart';
@@ -71,13 +72,26 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
   /// makes Nova generate a short spoken briefing as an assistant message
   /// (spoken automatically when speak-replies is on).
   void _wireMorningBriefing() {
-    const prompt = 'It is morning. Give the user their morning briefing: '
-        'greet them, say the date and day of the week, weave in anything '
-        'you remember about them, and close with one sentence of '
-        'encouragement. Under 80 words, spoken style, no markdown.';
-    ReminderService.instance.responses.listen((r) {
+    Future<String> buildPrompt() async {
+      final facts = await BriefingData.collect();
+      final factsBlock = facts.isEmpty
+          ? ''
+          : '\n\nFacts for today:\n$facts\nUse them naturally — do not '
+              'invent weather or events beyond these facts.';
+      return 'It is morning. Give the user their morning briefing: '
+          'greet them, say the date and day of the week, cover the weather, '
+          'calendar events and pending reminders if any are listed, weave in '
+          'anything you remember about them, and close with one sentence of '
+          'encouragement. Under 120 words, spoken style, no markdown.'
+          '$factsBlock';
+    }
+
+    ReminderService.instance.responses.listen((r) async {
       if (r.payload == ReminderService.briefingPayload) {
-        _chat.generateSystem(prompt);
+        // A briefing in the middle of an unrelated chat inherits that
+        // chat's topics through the context — start a clean one instead.
+        await _chat.newConversation();
+        _chat.generateSystem(await buildPrompt());
       }
     });
     // Re-arm the daily notification on every startup: force-stops and
@@ -95,7 +109,8 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final payload = await ReminderService.instance.launchPayload();
       if (payload == ReminderService.briefingPayload) {
-        _chat.generateSystem(prompt);
+        await _chat.newConversation();
+        _chat.generateSystem(await buildPrompt());
       }
     });
   }

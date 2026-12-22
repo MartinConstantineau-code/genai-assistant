@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/backup/auto_backup_service.dart';
+import '../../core/briefing/briefing_data.dart';
 import '../../core/notifications/reminder_service.dart';
 import '../../core/imagegen/image_gen_service.dart';
 import '../../core/memory/memory_service.dart';
@@ -563,6 +564,7 @@ class _BriefingSettingsState extends State<_BriefingSettings> {
             _apply();
           },
         ),
+        if (_enabled) const _BriefingCityField(),
         if (_enabled)
           Align(
             alignment: Alignment.centerLeft,
@@ -585,6 +587,58 @@ class _BriefingSettingsState extends State<_BriefingSettings> {
             ),
           ),
       ],
+    );
+  }
+}
+
+
+/// City input for the weather part of the briefing. Typing a city is
+/// deliberately permission-free: no GPS prompt, works with Open-Meteo's
+/// keyless geocoder. Changing the city drops the cached coordinates.
+class _BriefingCityField extends StatefulWidget {
+  const _BriefingCityField();
+
+  @override
+  State<_BriefingCityField> createState() => _BriefingCityFieldState();
+}
+
+class _BriefingCityFieldState extends State<_BriefingCityField> {
+  final _controller = TextEditingController();
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      _controller.text = prefs.getString(BriefingData.cityKey) ?? '';
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: TextField(
+        controller: _controller,
+        decoration: const InputDecoration(
+          labelText: 'Weather city (optional)',
+          hintText: 'e.g. Montreal',
+          prefixIcon: Icon(Icons.location_city),
+        ),
+        textInputAction: TextInputAction.done,
+        onSubmitted: (v) async {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(BriefingData.cityKey, v.trim());
+          // Force re-geocoding next time.
+          await prefs.remove('${BriefingData.cityKey}_lat');
+          await prefs.remove('${BriefingData.cityKey}_lon');
+        },
+      ),
     );
   }
 }
