@@ -1,9 +1,11 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
 import 'package:flutter_edge_ai_llama/flutter_edge_ai_llama.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/backup/auto_backup_service.dart';
 import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_screen.dart';
 import 'core/rag/rag_service.dart';
@@ -43,19 +45,41 @@ class GenAiApp extends StatefulWidget {
   State<GenAiApp> createState() => _GenAiAppState();
 }
 
-class _GenAiAppState extends State<GenAiApp> {
+class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
   late ChatController _chat;
   late bool _showOnboarding = widget.showOnboarding;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // A backup older than a day means the app died before pausing once —
+    // refresh it now; after that, going to background keeps it current.
+    AutoBackupService.backupIfStale();
     _chat = _buildChat();
     _chat.loadHistory();
     // Warm up retrieval only when the user has indexed documents before —
     // the embedding model download is triggered by imports, never at startup.
     RagService.instance.initializeIfIndexed();
     widget.settings.addListener(_onSettingsChanged);
+    _wireVoiceAutostart();
+  }
+
+  /// Voice-first entry from the home widget: cold starts are consumed once
+  /// the engine is up; warm taps arrive as channel calls while running.
+  static const _widgetChannel = MethodChannel('nova/widget');
+
+  void _wireVoiceAutostart() {
+    _widgetChannel.setMethodCallHandler((call) async {
+      if (call.method == 'voiceStart') _chat.triggerVoiceAutostart();
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        final voice =
+            await _widgetChannel.invokeMethod<bool>('consumeVoiceAutostart');
+        if (voice ?? false) _chat.triggerVoiceAutostart();
+      } catch (_) {} // no channel off-Android
+    });
   }
 
   ChatController _buildChat() {
@@ -75,7 +99,15 @@ class _GenAiAppState extends State<GenAiApp> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused) {
+      AutoBackupService.backupNow();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     widget.settings.removeListener(_onSettingsChanged);
     _chat.dispose();
     super.dispose();

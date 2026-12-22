@@ -326,6 +326,7 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
                 _Composer(
                   controller: _input,
+                  chatController: widget.controller,
                   enabled: !widget.controller.generating,
                   speakReplies: widget.speakReplies,
                   onSend: _send,
@@ -498,6 +499,7 @@ class _MessageBubble extends StatelessWidget {
 class _Composer extends StatefulWidget {
   const _Composer({
     required this.controller,
+    this.chatController,
     required this.enabled,
     required this.onSend,
     this.speakReplies = true,
@@ -507,6 +509,7 @@ class _Composer extends StatefulWidget {
   });
 
   final TextEditingController controller;
+  final ChatController? chatController;
   final bool enabled;
   final VoidCallback onSend;
   final bool speakReplies;
@@ -529,6 +532,11 @@ class _ComposerState extends State<_Composer> {
   @override
   void initState() {
     super.initState();
+    widget.chatController?.voiceAutostartHandler = _toggleListening;
+    if (widget.chatController?.voiceAutostartPending ?? false) {
+      widget.chatController?.voiceAutostartPending = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _toggleListening());
+    }
     SharedPreferences.getInstance().then((prefs) {
       if (!mounted) return;
       setState(
@@ -623,6 +631,9 @@ class _ComposerState extends State<_Composer> {
 
   @override
   void dispose() {
+    if (widget.chatController?.voiceAutostartHandler == _toggleListening) {
+      widget.chatController?.voiceAutostartHandler = null;
+    }
     _voiceMode = false;
     TtsService.instance.removeCompletionListener(_onReplySpoken);
     _speech.stop();

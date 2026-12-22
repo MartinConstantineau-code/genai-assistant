@@ -39,7 +39,12 @@ class NovaWidgetProvider : AppWidgetProvider() {
         for (id in ids) {
             val launch = context.packageManager
                 .getLaunchIntentForPackage(context.packageName)
-                ?.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                ?.apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    // The widget is a voice-first shortcut: tapping it drops
+                    // the user straight into listening mode.
+                    putExtra("voice", true)
+                }
             val pending = PendingIntent.getActivity(
                 context,
                 0,

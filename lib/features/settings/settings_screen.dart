@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/backup/auto_backup_service.dart';
 import '../../core/imagegen/image_gen_service.dart';
 import '../../core/memory/memory_service.dart';
 import '../chat/history_store.dart';
@@ -230,6 +231,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             contentPadding: EdgeInsets.zero,
             onTap: () => _importAll(context),
           ),
+          const _AutoBackupTile(),
         ],
       ),
     );
@@ -419,6 +421,74 @@ class _WakeWordSwitchState extends State<_WakeWordSwitch> {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setBool('voice_wake_word', v);
       },
+    );
+  }
+}
+
+
+/// Automatic-backup switch with live status: when the last backup ran
+/// and where the file lives (Android/data/…/files/backups, visible in
+/// the Files app). Backups fire on every trip to background.
+class _AutoBackupTile extends StatefulWidget {
+  const _AutoBackupTile();
+
+  @override
+  State<_AutoBackupTile> createState() => _AutoBackupTileState();
+}
+
+class _AutoBackupTileState extends State<_AutoBackupTile> {
+  bool _enabled = true;
+  String _status = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final prefs = await SharedPreferences.getInstance();
+    final enabled = prefs.getBool(AutoBackupService.enabledKey) ?? true;
+    final last = prefs.getInt(AutoBackupService.lastRunKey) ?? 0;
+    final dir = await AutoBackupService.backupDir();
+    if (!mounted) return;
+    setState(() {
+      _enabled = enabled;
+      final when = last == 0
+          ? 'not run yet'
+          : 'last backup ${DateTime.fromMillisecondsSinceEpoch(last)}'
+              .replaceAll(RegExp(r'\.\d{6}.*\$'), '');
+      _status = '$when — ${dir?.path ?? 'unavailable'}';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SwitchListTile(
+          secondary: const Icon(Icons.backup_outlined),
+          title: const Text('Automatic backup'),
+          subtitle: const Text('Refreshes every time Nova goes to background'),
+          contentPadding: EdgeInsets.zero,
+          value: _enabled,
+          onChanged: (v) async {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setBool(AutoBackupService.enabledKey, v);
+            if (v) await AutoBackupService.backupNow();
+            await _load();
+          },
+        ),
+        if (_enabled && _status.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 16, bottom: 8),
+            child: Text(
+              _status,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+      ],
     );
   }
 }

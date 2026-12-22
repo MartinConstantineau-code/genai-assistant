@@ -30,6 +30,21 @@ class ChatController extends ChangeNotifier {
   /// Called once when an assistant reply finishes streaming.
   void Function(String text)? onReplyComplete;
 
+  /// Voice-first launch (home widget): the composer registers its toggle
+  /// here; if the trigger arrives before the composer is built, it stays
+  /// pending and is consumed in the composer's initState.
+  void Function()? voiceAutostartHandler;
+  bool voiceAutostartPending = false;
+
+  void triggerVoiceAutostart() {
+    final handler = voiceAutostartHandler;
+    if (handler != null) {
+      handler();
+    } else {
+      voiceAutostartPending = true;
+    }
+  }
+
   Future<void> disposeService() => _inference.dispose();
 
   Future<void> loadHistory() async {
