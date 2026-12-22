@@ -183,6 +183,34 @@ class RagService {
     return chunks.length;
   }
 
+  /// Index one chat exchange as a pseudo-document chunk so retrieval
+  /// covers everything you ever discussed — not just imported files.
+  /// Ids are deterministic per message, so re-indexing an exchange
+  /// replaces rather than duplicates.
+  static const chatDocName = 'past conversations';
+
+  Future<void> indexChatExchange(
+    String messageId,
+    String userText,
+    String assistantText,
+  ) async {
+    final index = _index;
+    if (index == null) return;
+    final content = 'User: $userText\nAssistant: $assistantText';
+    if (content.length < 40) return; // nothing worth retrieving
+    final trimmed = content.length > _chunkSize
+        ? content.substring(0, _chunkSize)
+        : content;
+    try {
+      await index.add(
+        id: 'chatlog#$messageId',
+        document: EmbeddingInput.text(trimmed),
+        metadata: jsonEncode({'doc': chatDocName, 'chunk': 0}),
+      );
+      await index.flush();
+    } catch (_) {}
+  }
+
   /// The distinct document names currently indexed.
   Future<List<String>> listDocuments() async {
     final index = _index;

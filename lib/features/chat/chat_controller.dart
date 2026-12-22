@@ -41,6 +41,12 @@ class ChatController extends ChangeNotifier {
   void Function()? voiceAutostartHandler;
   bool voiceAutostartPending = false;
 
+  /// Widget mic-note tap: registered by the chat screen, fired by the
+  /// widget channel — records a voice note whose transcript autosends.
+  void Function()? voiceNoteHandler;
+
+  void triggerVoiceNote() => voiceNoteHandler?.call();
+
   void triggerVoiceAutostart() {
     final handler = voiceAutostartHandler;
     if (handler != null) {
@@ -426,6 +432,19 @@ class ChatController extends ChangeNotifier {
             messages[i].text,
             DateTime.now().difference(genStart).inMilliseconds,
           );
+          // Knowledge base: every completed exchange joins the
+          // retrieval index, so questions can be answered from past
+          // chats. Only when the embedding index is ALREADY ready —
+          // indexing must never trigger a surprise model download for
+          // users who never imported documents.
+          if (RagService.instance.isReady) {
+            final userMsg = i > 0 ? messages[i - 1].text : '';
+            RagService.instance.indexChatExchange(
+              messages[i].id,
+              userMsg,
+              messages[i].text,
+            );
+          }
         }
       }
       generating = false;

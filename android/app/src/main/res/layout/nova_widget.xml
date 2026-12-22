@@ -55,6 +55,18 @@
             android:textSize="13sp"
             android:textColor="#FFFFFF" />
         <TextView
+            android:id="@+id/widget_btn_note"
+            android:layout_width="0dp"
+            android:layout_weight="1"
+            android:layout_height="36dp"
+            android:gravity="center"
+            android:background="#00796B"
+            android:layout_marginStart="4dp"
+            android:layout_marginEnd="4dp"
+            android:text="🎙 Note"
+            android:textSize="13sp"
+            android:textColor="#FFFFFF" />
+        <TextView
             android:id="@+id/widget_btn_briefing"
             android:layout_width="0dp"
             android:layout_weight="1"

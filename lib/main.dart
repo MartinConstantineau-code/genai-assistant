@@ -167,6 +167,7 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
 
     _widgetChannel.setMethodCallHandler((call) async {
       if (call.method == 'voiceStart') _chat.triggerVoiceAutostart();
+      if (call.method == 'voiceNoteStart') _chat.triggerVoiceNote();
       if (call.method == 'briefingStart') runBriefing();
       if (call.method == 'sharedContent' && call.arguments is Map) {
         _handleShare(call.arguments as Map<dynamic, dynamic>);
@@ -182,6 +183,10 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
           'consumeBriefing',
         );
         if (briefing ?? false) runBriefing();
+        final note = await _widgetChannel.invokeMethod<bool>(
+          'consumeVoiceNote',
+        );
+        if (note ?? false) _chat.triggerVoiceNote();
         final share = await _widgetChannel
             .invokeMethod<Map<dynamic, dynamic>>('consumeShare');
         if (share != null) _handleShare(share);

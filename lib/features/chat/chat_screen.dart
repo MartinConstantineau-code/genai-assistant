@@ -20,6 +20,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
 
 import '../media/media_screen.dart';
 import '../notifications/notification_inbox_screen.dart';
@@ -65,6 +67,15 @@ class _ChatScreenState extends State<ChatScreen> {
   String? _pendingAttachmentPath;
   String? _pendingAttachmentName;
   String? _pendingAttachmentType;
+
+  @override
+  void initState() {
+    super.initState();
+    // Widget mic-note tap: straight into recording, transcript autosends.
+    widget.controller.voiceNoteHandler = () {
+      if (mounted) _recordVoiceNote(autoSend: true);
+    };
+  }
 
   Future<void> _pickImage(ImageSource source) async {
     final picked = await _picker.pickImage(
@@ -121,7 +132,7 @@ class _ChatScreenState extends State<ChatScreen> {
     });
   }
 
-  Future<void> _recordVoiceNote() async {
+  Future<void> _recordVoiceNote({bool autoSend = false}) async {
     final recorder = AudioRecorder();
     if (!await recorder.hasPermission()) {
       await recorder.dispose();
@@ -188,6 +199,13 @@ class _ChatScreenState extends State<ChatScreen> {
       }
       transcription.then((text) {
         if (!mounted || text.isEmpty) return;
+        if (autoSend) {
+          // Widget flow: one tap, no review step — the transcript is
+          // the message. The voice note itself rides as an attachment.
+          _input.text = text;
+          _send();
+          return;
+        }
         if (_input.text.trim().isEmpty) {
           setState(() {
             _input.text = text;
@@ -249,6 +267,57 @@ class _ChatScreenState extends State<ChatScreen> {
       await widget.controller.newConversation();
     } else {
       await ConversationTemplates.startTemplated(widget.controller, picked);
+    }
+  }
+
+  /// Rendered PDF export: title header + one block per message with
+  /// role labels — a document you can archive or print, not a data dump.
+  Future<void> _exportPdf(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final doc = pw.Document();
+      final c = widget.controller;
+      doc.addPage(
+        pw.MultiPage(
+          build: (ctx) => [
+            pw.Header(level: 0, text: c.conversationTitle),
+            pw.Text(
+              'Exported from Nova on '
+              '${DateTime.now().toString().substring(0, 16)}',
+              style: const pw.TextStyle(fontSize: 9),
+            ),
+            pw.SizedBox(height: 12),
+            for (final m in c.messages)
+              if (!m.isStreaming && m.text.trim().isNotEmpty)
+                pw.Padding(
+                  padding: const pw.EdgeInsets.only(bottom: 10),
+                  child: pw.Column(
+                    crossAxisAlignment: pw.CrossAxisAlignment.start,
+                    children: [
+                      pw.Text(
+                        m.role == MessageRole.user ? 'You' : 'Nova',
+                        style: pw.TextStyle(
+                          fontWeight: pw.FontWeight.bold,
+                          fontSize: 10,
+                        ),
+                      ),
+                      pw.SizedBox(height: 2),
+                      pw.Text(m.text, style: const pw.TextStyle(fontSize: 11)),
+                    ],
+                  ),
+                ),
+          ],
+        ),
+      );
+      final dir = await getApplicationDocumentsDirectory();
+      final safe = c.conversationTitle.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_');
+      final file = File('${dir.path}/nova_export_$safe.pdf');
+      await file.writeAsBytes(await doc.save());
+      await SharePlus.instance.share(
+        ShareParams(files: [XFile(file.path)], subject: c.conversationTitle),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('PDF export failed: $e')));
     }
   }
 
@@ -728,7 +797,9 @@ class _ChatScreenState extends State<ChatScreen> {
               PopupMenuButton<String>(
                 icon: const Icon(Icons.more_vert),
                 onSelected: (v) {
-                  if (v == 'export') {
+                  if (v == 'export_pdf') {
+                    _exportPdf(context);
+                  } else if (v == 'export') {
                     SharePlus.instance.share(
                       ShareParams(
                         text: widget.controller.transcript(),
@@ -760,6 +831,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   PopupMenuItem(
                     value: 'export',
                     child: Text('Share as markdown'),
+                  ),
+                  PopupMenuItem(
+                    value: 'export_pdf',
+                    child: Text('Share as PDF'),
                   ),
                   PopupMenuItem(value: 'copy', child: Text('Copy transcript')),
                   PopupMenuItem(

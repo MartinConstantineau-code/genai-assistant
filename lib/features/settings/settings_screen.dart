@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/security/security_service.dart';
 import '../../core/models/model_upgrade_service.dart';
+import '../../core/focus/focus_mode.dart';
 
 import '../../core/backup/auto_backup_service.dart';
 import '../../core/backup/drive_backup_service.dart';
@@ -196,6 +197,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const _PersonalityEditor(),
+          const SizedBox(height: 8),
+          const _FocusModePicker(),
           const SizedBox(height: 8),
           Text('Voice', style: Theme.of(context).textTheme.titleSmall),
           _WakeWordSwitch(),
@@ -1664,6 +1667,77 @@ class _PanicWipeTile extends StatelessWidget {
       subtitle: const Text('Panic-clear every trace, double-confirmed'),
       contentPadding: EdgeInsets.zero,
       onTap: () => _confirm(context),
+    );
+  }
+}
+
+/// Focus-mode picker: Personal/Work/Study/Driving profiles reshape the
+/// system instruction and filter the tool list. Applies to new chats,
+/// same contract as personality.
+class _FocusModePicker extends StatefulWidget {
+  const _FocusModePicker();
+
+  @override
+  State<_FocusModePicker> createState() => _FocusModePickerState();
+}
+
+class _FocusModePickerState extends State<_FocusModePicker> {
+  String _active = 'none';
+  List<FocusMode> _modes = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    FocusMode.all().then((modes) async {
+      final active = await FocusMode.active();
+      if (mounted) {
+        setState(() {
+          _modes = [FocusMode.none, ...modes];
+          _active = active.id;
+        });
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_modes.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Focus mode',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            for (final m in _modes)
+              ChoiceChip(
+                label: Text('${m.emoji} ${m.name}'),
+                selected: _active == m.id,
+                onSelected: (_) async {
+                  await FocusMode.setActive(m.id);
+                  setState(() => _active = m.id);
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          m.id == 'none'
+                              ? 'Focus mode off'
+                              : '${m.name} mode — applies to new chats',
+                        ),
+                        duration: const Duration(seconds: 2),
+                      ),
+                    );
+                  }
+                },
+              ),
+          ],
+        ),
+      ],
     );
   }
 }

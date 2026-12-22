@@ -83,6 +83,11 @@ class MainActivity : FlutterFragmentActivity() {
                         pendingShare = null
                         result.success(share)
                     }
+                    "consumeVoiceNote" -> {
+                        val note = intent?.getBooleanExtra("voicenote", false) == true
+                        if (note) intent?.removeExtra("voicenote")
+                        result.success(note)
+                    }
                     "consumeBriefing" -> {
                         val briefing = intent?.getBooleanExtra("briefing", false) == true
                         if (briefing) intent?.removeExtra("briefing")
@@ -107,6 +112,10 @@ class MainActivity : FlutterFragmentActivity() {
         if (intent.getBooleanExtra("briefing", false)) {
             channel?.invokeMethod("briefingStart", null)
             intent.removeExtra("briefing")
+        }
+        if (intent.getBooleanExtra("voicenote", false)) {
+            channel?.invokeMethod("voiceNoteStart", null)
+            intent.removeExtra("voicenote")
         }
         val share = extractShare(intent)
         if (share != null) channel?.invokeMethod("sharedContent", share)

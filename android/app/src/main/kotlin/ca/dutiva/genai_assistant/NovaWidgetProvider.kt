@@ -81,6 +81,10 @@ class NovaWidgetProvider : AppWidgetProvider() {
                 actionIntent("voice", 1),
             )
             views.setOnClickPendingIntent(
+                R.id.widget_btn_note,
+                actionIntent("voicenote", 3),
+            )
+            views.setOnClickPendingIntent(
                 R.id.widget_btn_briefing,
                 actionIntent("briefing", 2),
             )

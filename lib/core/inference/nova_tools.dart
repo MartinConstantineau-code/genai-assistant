@@ -15,12 +15,23 @@ import '../imagegen/image_gen_service.dart';
 import '../memory/memory_service.dart';
 import '../notifications/reminder_service.dart';
 import '../routines/routine_service.dart';
+import '../focus/focus_mode.dart';
 import '../usage/usage_stats.dart';
 
 /// Built-in tools Nova exposes to the on-device model. datetime, calculate
 /// and battery run locally and offline; web_search needs connectivity;
 /// reminders fire even after the app closes.
 class NovaTools {
+  /// The tool list the active focus mode allows — disabled tools never
+  /// reach the model at all, so it can't even try to call them.
+  static Future<List<Tool>> activeDefinitions() async {
+    final mode = await FocusMode.active();
+    if (mode.disabledTools.isEmpty) return definitions;
+    return definitions
+        .where((t) => !mode.disabledTools.contains(t.name))
+        .toList();
+  }
+
   static final definitions = <Tool>[
     const Tool(
       name: 'get_current_datetime',
@@ -82,6 +93,20 @@ class NovaTools {
       },
     ),
     const Tool(
+      name: 'read_webpage',
+      description:
+          'Fetch and read the full text content of a web page. Use after '
+          'web_search when snippets are not enough, or when the user '
+          'shares a link and asks about it.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'url': {'type': 'string', 'description': 'The page URL to fetch'},
+        },
+        'required': ['url'],
+      },
+    ),
+    const Tool(
       name: 'schedule_message',
       description:
           'Schedule a prompt for yourself to act on later — use when the '
@@ -103,6 +128,57 @@ class NovaTools {
           },
         },
         'required': ['prompt', 'in_minutes'],
+      },
+    ),
+    const Tool(
+      name: 'create_routine',
+      description:
+          'Create a recurring automation: a prompt you will run on a '
+          'schedule, e.g. "every weekday at 8am check my calendar". The '
+          'prompt can include conditions ("if it rains, remind me to take '
+          'an umbrella") — you evaluate them when it runs. Routines can '
+          'chain: a routine prompt may use schedule_message to trigger '
+          'follow-up actions.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'prompt': {
+            'type': 'string',
+            'description': 'What to do each time the routine fires',
+          },
+          'hour': {'type': 'number', 'description': 'Hour of day, 0-23'},
+          'minute': {'type': 'number', 'description': 'Minute, 0-59'},
+          'weekdays': {
+            'type': 'string',
+            'description':
+                'Comma-separated weekdays 1=Mon..7=Sun, e.g. "1,2,3,4,5" '
+                'for weekdays or "1,2,3,4,5,6,7" for daily',
+          },
+        },
+        'required': ['prompt', 'hour', 'minute', 'weekdays'],
+      },
+    ),
+    const Tool(
+      name: 'list_routines',
+      description:
+          "List the user's recurring automations with their schedules. "
+          'Use when the user asks what routines exist.',
+      parameters: {'type': 'object', 'properties': <String, dynamic>{}},
+    ),
+    const Tool(
+      name: 'delete_routine',
+      description:
+          'Delete a recurring automation by its prompt text. Use when the '
+          'user asks to stop or remove a routine.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'prompt_contains': {
+            'type': 'string',
+            'description': 'Text the routine prompt contains',
+          },
+        },
+        'required': ['prompt_contains'],
       },
     ),
     const Tool(
@@ -299,6 +375,8 @@ class NovaTools {
         }
       case 'web_search':
         return _webSearch((args['query'] ?? '').toString());
+      case 'read_webpage':
+        return _readWebpage((args['url'] ?? '').toString());
       case 'create_reminder':
         final text = (args['text'] ?? '').toString().trim();
         final minutes = (args['in_minutes'] as num?)?.toDouble() ?? 0;
@@ -313,6 +391,63 @@ class NovaTools {
           return {'error': 'need non-empty prompt and positive in_minutes'};
         }
         return RoutineService.instance.scheduleOnce(prompt, minutes);
+      case 'create_routine':
+        final prompt = (args['prompt'] ?? '').toString().trim();
+        final hour = (args['hour'] as num?)?.toInt() ?? 8;
+        final minute = (args['minute'] as num?)?.toInt() ?? 0;
+        final days = (args['weekdays'] ?? '')
+            .toString()
+            .split(',')
+            .map((e) => int.tryParse(e.trim()) ?? 0)
+            .where((d) => d >= 1 && d <= 7)
+            .toList();
+        if (prompt.isEmpty || days.isEmpty) {
+          return {'error': 'need prompt and valid weekdays'};
+        }
+        final routines = await RoutineService.all();
+        routines.add(
+          Routine(
+            id: 'r${DateTime.now().millisecondsSinceEpoch}',
+            prompt: prompt,
+            hour: hour.clamp(0, 23),
+            minute: minute.clamp(0, 59),
+            weekdays: days,
+          ),
+        );
+        await RoutineService.saveAll(routines);
+        await RoutineService.instance.scheduleAll();
+        return {
+          'created': prompt,
+          'at':
+              '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}',
+          'weekdays': days,
+        };
+      case 'list_routines':
+        final routines = await RoutineService.all();
+        return {
+          'routines': [
+            for (final r in routines)
+              {
+                'prompt': r.prompt,
+                'at':
+                    '${r.hour.toString().padLeft(2, '0')}:${r.minute.toString().padLeft(2, '0')}',
+                'weekdays': r.weekdays,
+                'enabled': r.enabled,
+              },
+          ],
+        };
+      case 'delete_routine':
+        final needle = (args['prompt_contains'] ?? '').toString().toLowerCase();
+        final routines = await RoutineService.all();
+        final kept = routines
+            .where((r) => !r.prompt.toLowerCase().contains(needle))
+            .toList();
+        if (kept.length == routines.length) {
+          return {'error': 'no routine matches'};
+        }
+        await RoutineService.saveAll(kept);
+        await RoutineService.instance.scheduleAll();
+        return {'deleted': routines.length - kept.length};
       case 'where_am_i':
         return _whereAmI();
       case 'navigate_to':
@@ -538,6 +673,51 @@ class NovaTools {
       return parseDuckDuckGoLite(response.body);
     } catch (e) {
       return {'error': 'search unavailable: $e'};
+    }
+  }
+
+  /// Fetches a page and extracts readable text: scripts, styles and
+  /// tags stripped, whitespace collapsed, capped so the small context
+  /// window survives it. Not a real readability engine — good enough
+  /// for articles, useless for JS-rendered apps.
+  static Future<Map<String, dynamic>> _readWebpage(String url) async {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty || !trimmed.startsWith('http')) {
+      return {'error': 'need a full http(s) url'};
+    }
+    try {
+      final response = await http
+          .get(
+            Uri.parse(trimmed),
+            headers: {'User-Agent': 'Mozilla/5.0 (Linux; Android 14)'},
+          )
+          .timeout(const Duration(seconds: 20));
+      if (response.statusCode != 200) {
+        return {'error': 'fetch failed (HTTP ${response.statusCode})'};
+      }
+      var html = response.body;
+      html = html.replaceAll(
+        RegExp(r'<script[^>]*>.*?</script>', dotAll: true, caseSensitive: false),
+        ' ',
+      );
+      html = html.replaceAll(
+        RegExp(r'<style[^>]*>.*?</style>', dotAll: true, caseSensitive: false),
+        ' ',
+      );
+      html = html.replaceAll(
+        RegExp(r'<(nav|header|footer|aside)[^>]*>.*?</\1>', dotAll: true, caseSensitive: false),
+        ' ',
+      );
+      final text = _stripHtml(html);
+      if (text.length < 100) return {'error': 'page has no readable text'};
+      const cap = 6000;
+      return {
+        'url': trimmed,
+        'chars': text.length,
+        'content': text.length > cap ? '${text.substring(0, cap)} […truncated]' : text,
+      };
+    } catch (e) {
+      return {'error': 'fetch failed: $e'};
     }
   }
 

@@ -87,7 +87,7 @@ class LocalGemmaService implements InferenceService {
       topP: 0.95,
       tokenBuffer: 256,
       supportImage: vision,
-      tools: NovaTools.definitions,
+      tools: await NovaTools.activeDefinitions(),
       // Built fresh from settings at each initialization — personality
       // changes apply to the next chat the engine opens.
       systemInstruction: await Personality.buildSystemInstruction(),
