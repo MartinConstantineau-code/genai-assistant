@@ -111,6 +111,11 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
         NotificationLog.add('routine', prompt);
         await _chat.newConversation();
         _chat.send(prompt);
+      } else if ((r.payload ?? '').startsWith(RoutineService.schedPrefix)) {
+        final prompt = r.payload!.substring(RoutineService.schedPrefix.length);
+        NotificationLog.add('routine', 'Scheduled: $prompt');
+        await _chat.newConversation();
+        _chat.send(prompt);
       }
     });
     // Re-arm the daily notification on every startup: force-stops and
@@ -140,6 +145,11 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
         NotificationLog.add('routine', prompt);
         await _chat.newConversation();
         _chat.send(prompt);
+      } else if ((payload ?? '').startsWith(RoutineService.schedPrefix)) {
+        final prompt = payload!.substring(RoutineService.schedPrefix.length);
+        NotificationLog.add('routine', 'Scheduled: $prompt');
+        await _chat.newConversation();
+        _chat.send(prompt);
       }
     });
   }
@@ -158,6 +168,9 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
     _widgetChannel.setMethodCallHandler((call) async {
       if (call.method == 'voiceStart') _chat.triggerVoiceAutostart();
       if (call.method == 'briefingStart') runBriefing();
+      if (call.method == 'sharedContent' && call.arguments is Map) {
+        _handleShare(call.arguments as Map<dynamic, dynamic>);
+      }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
@@ -169,8 +182,19 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
           'consumeBriefing',
         );
         if (briefing ?? false) runBriefing();
+        final share = await _widgetChannel
+            .invokeMethod<Map<dynamic, dynamic>>('consumeShare');
+        if (share != null) _handleShare(share);
       } catch (_) {} // no channel off-Android
     });
+  }
+
+  void _handleShare(Map<dynamic, dynamic> share) {
+    final text = share['text'] as String?;
+    final files = ((share['files'] as List?) ?? const [])
+        .map((e) => e.toString())
+        .toList();
+    _chat.sendShared(text, files);
   }
 
   ChatController _buildChat() {

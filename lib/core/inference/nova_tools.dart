@@ -14,6 +14,7 @@ import 'package:torch_light/torch_light.dart';
 import '../imagegen/image_gen_service.dart';
 import '../memory/memory_service.dart';
 import '../notifications/reminder_service.dart';
+import '../routines/routine_service.dart';
 import '../usage/usage_stats.dart';
 
 /// Built-in tools Nova exposes to the on-device model. datetime, calculate
@@ -78,6 +79,30 @@ class NovaTools {
           },
         },
         'required': ['text', 'in_minutes'],
+      },
+    ),
+    const Tool(
+      name: 'schedule_message',
+      description:
+          'Schedule a prompt for yourself to act on later — use when the '
+          'user asks you to do something at a future time, e.g. "in 30 '
+          'minutes check the weather" or "tonight at 8, ask me about my '
+          'day". The prompt fires as a notification; tapping it makes you '
+          'run the prompt. NOT for simple reminders — use create_reminder '
+          'for those.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'prompt': {
+            'type': 'string',
+            'description': 'The instruction to run when the time comes',
+          },
+          'in_minutes': {
+            'type': 'number',
+            'description': 'Minutes from now when it should fire',
+          },
+        },
+        'required': ['prompt', 'in_minutes'],
       },
     ),
     const Tool(
@@ -281,6 +306,13 @@ class NovaTools {
           return {'error': 'need non-empty text and positive in_minutes'};
         }
         return ReminderService.instance.schedule(text, minutes);
+      case 'schedule_message':
+        final prompt = (args['prompt'] ?? '').toString().trim();
+        final minutes = (args['in_minutes'] as num?)?.toDouble() ?? 0;
+        if (prompt.isEmpty || minutes <= 0) {
+          return {'error': 'need non-empty prompt and positive in_minutes'};
+        }
+        return RoutineService.instance.scheduleOnce(prompt, minutes);
       case 'where_am_i':
         return _whereAmI();
       case 'navigate_to':

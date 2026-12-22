@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/security/security_service.dart';
+import '../../core/models/model_upgrade_service.dart';
 
 import '../../core/backup/auto_backup_service.dart';
 import '../../core/backup/drive_backup_service.dart';
@@ -253,6 +254,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
               );
             },
           ),
+          ListTile(
+            leading: const Icon(Icons.system_update_alt),
+            title: const Text('Check for model upgrades'),
+            subtitle: const Text('New on-device models as they release'),
+            trailing: const Icon(Icons.chevron_right),
+            contentPadding: EdgeInsets.zero,
+            onTap: () => _checkModelUpgrades(context),
+          ),
           const SizedBox(height: 16),
           Text(
             'Morning briefing',
@@ -381,6 +390,74 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  /// Online check against the model catalog manifest — new models
+  /// appear here without an app update. Adopting one just switches
+  /// the URL; the download happens on next use with progress shown.
+  Future<void> _checkModelUpgrades(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.showSnackBar(
+      const SnackBar(content: Text('Checking for model upgrades…')),
+    );
+    final upgrades = await ModelUpgradeService.upgradesFor(
+      widget.settings.modelUrl,
+    );
+    messenger.hideCurrentSnackBar();
+    if (!context.mounted) return;
+    if (upgrades == null) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('Could not check — you are offline')),
+      );
+      return;
+    }
+    if (upgrades.isEmpty) {
+      messenger.showSnackBar(
+        const SnackBar(content: Text('You already have the newest model')),
+      );
+      return;
+    }
+    final picked = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Text(
+                'Available models — tap to switch',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            for (final m in upgrades)
+              ListTile(
+                leading: Icon(
+                  m['vision'] == true ? Icons.visibility : Icons.text_fields,
+                ),
+                title: Text((m['label'] ?? 'Model').toString()),
+                subtitle: Text((m['detail'] ?? '').toString()),
+                trailing: m['recommended'] == true
+                    ? const Chip(label: Text('new'))
+                    : null,
+                onTap: () => Navigator.pop(ctx, m),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null || !context.mounted) return;
+    final url = (picked['url'] ?? '').toString();
+    if (url.isEmpty) return;
+    await widget.settings.update(modelUrl: url);
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          'Switched to ${picked['label']} — downloads on next use',
+        ),
+      ),
+    );
+  }
+
   /// Restore a Nova export picked as a JSON file. Idempotent — already
   /// known conversation ids and duplicate memories are skipped, so the
   /// same file can be imported twice safely.
@@ -394,6 +471,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final path = picked?.files.single.path;
       if (path == null) return; // cancelled
       var content = await File(path).readAsString();
+      if (SecurityService.isEncryptedExport(content)) {
+        // Auto-backups are encrypted with the internal device key — try
+        // it transparently before bothering the user for a passphrase.
+        try {
+          content = SecurityService.decryptExport(
+            content,
+            await SecurityService.backupKey(),
+          );
+        } catch (_) {
+          content = await File(path).readAsString();
+        }
+      }
       if (SecurityService.isEncryptedExport(content)) {
         if (!context.mounted) return;
         final passphrase = await _askPassphrase(

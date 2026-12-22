@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../features/chat/history_store.dart';
+import '../security/security_service.dart';
 import '../memory/memory_service.dart';
 
 /// Automatic backup of everything Nova knows — every conversation plus
@@ -41,9 +42,13 @@ class AutoBackupService {
       if (dir == null) return null;
       await dir.create(recursive: true);
       final file = File('${dir.path}/$fileName');
-      await file.writeAsString(
-        const JsonEncoder.withIndent('  ').convert(payload),
-      );
+      // Encrypted by default with the internal device key — the backup
+      // folder is world-browsable shared storage, so plaintext chat
+      // history must never sit there. Import decrypts transparently
+      // with the same key on this device, or by passphrase elsewhere.
+      final key = await SecurityService.backupKey();
+      final plain = const JsonEncoder.withIndent('  ').convert(payload);
+      await file.writeAsString(SecurityService.encryptExport(plain, key));
       await prefs.setInt(lastRunKey, DateTime.now().millisecondsSinceEpoch);
       return file.path;
     } catch (_) {

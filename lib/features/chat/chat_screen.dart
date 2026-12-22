@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/templates/conversation_templates.dart';
 import '../../core/imagegen/image_gen_service.dart';
 import '../../core/quickreplies/quick_replies.dart';
 
@@ -55,6 +56,10 @@ class _ChatScreenState extends State<ChatScreen> {
   final _scroll = ScrollController();
   final _picker = ImagePicker();
   XFile? _pendingImage;
+  // Additional images for multi-pick: sent as their own messages before
+  // the main one so vision context accumulates the whole set — that is
+  // what makes "compare these" work.
+  List<XFile> _pendingExtraImages = [];
 
   /// Non-image attachment waiting to be sent: voice note or text file.
   String? _pendingAttachmentPath;
@@ -68,6 +73,31 @@ class _ChatScreenState extends State<ChatScreen> {
       maxHeight: 1024,
     );
     if (picked != null) setState(() => _pendingImage = picked);
+  }
+
+  Future<void> _pickMultipleImages() async {
+    final picked = await _picker.pickMultiImage(maxWidth: 1024, maxHeight: 1024);
+    if (picked.isEmpty) return;
+    setState(() {
+      _pendingImage = picked.first;
+      _pendingExtraImages = picked.skip(1).toList();
+    });
+  }
+
+  /// Document scan: same camera capture, but the send pre-fills a
+  /// text-extraction prompt so one tap does the whole scan flow.
+  Future<void> _scanDocument() async {
+    final picked = await _picker.pickImage(
+      source: ImageSource.camera,
+      maxWidth: 1600,
+      maxHeight: 1600,
+    );
+    if (picked == null) return;
+    setState(() {
+      _pendingImage = picked;
+      _input.text = 'Extract all text from this document photo. Then '
+          'summarize what the document is in one sentence.';
+    });
   }
 
   Future<void> _pickTextFile() async {
@@ -174,6 +204,54 @@ class _ChatScreenState extends State<ChatScreen> {
     }
   }
 
+  /// New conversation: offers templates alongside a blank start.
+  /// Long-press isn't needed for discovery — the picker is lightweight.
+  Future<void> _newConversationWithTemplates(BuildContext context) async {
+    final templates = await ConversationTemplates.all();
+    if (!context.mounted) return;
+    final picked = await showModalBottomSheet<ConversationTemplate>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.add),
+              title: const Text('Blank conversation'),
+              onTap: () => Navigator.pop(ctx),
+            ),
+            const Divider(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: Text(
+                'Templates',
+                style: Theme.of(ctx).textTheme.labelLarge,
+              ),
+            ),
+            for (final t in templates)
+              ListTile(
+                leading: Text(t.emoji, style: const TextStyle(fontSize: 22)),
+                title: Text(t.name),
+                subtitle: Text(
+                  t.instructions,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                onTap: () => Navigator.pop(ctx, t),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (!context.mounted) return;
+    if (picked == null) {
+      await widget.controller.newConversation();
+    } else {
+      await ConversationTemplates.startTemplated(widget.controller, picked);
+    }
+  }
+
   void _showAttachSheet() {
     showModalBottomSheet<void>(
       context: context,
@@ -195,6 +273,24 @@ class _ChatScreenState extends State<ChatScreen> {
               onTap: () {
                 Navigator.pop(sheetContext);
                 _pickImage(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library),
+              title: const Text('Multiple photos'),
+              subtitle: const Text('Compare or combine several images'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _pickMultipleImages();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.document_scanner_outlined),
+              title: const Text('Scan a document'),
+              subtitle: const Text('Camera + automatic text extraction'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _scanDocument();
               },
             ),
             ListTile(
@@ -324,6 +420,21 @@ class _ChatScreenState extends State<ChatScreen> {
       _pendingAttachmentName = null;
       _pendingAttachmentType = null;
     });
+    // Multi-pick: each extra image becomes its own message first (the
+    // vision context accumulates them), the typed text rides the last.
+    final extras = List<XFile>.of(_pendingExtraImages);
+    setState(() => _pendingExtraImages = []);
+    for (final extra in extras) {
+      final dir = await getApplicationDocumentsDirectory();
+      final images = Directory('${dir.path}/images')..createSync();
+      final p =
+          '${images.path}/img_${DateTime.now().millisecondsSinceEpoch}_x.jpg';
+      await File(extra.path).copy(p);
+      await widget.controller.send('', imagePath: p);
+      while (widget.controller.generating) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
     widget.controller.send(
       text,
       imagePath: imagePath,
@@ -682,7 +793,7 @@ class _ChatScreenState extends State<ChatScreen> {
               IconButton(
                 icon: const Icon(Icons.edit_outlined),
                 tooltip: 'New conversation',
-                onPressed: widget.controller.newConversation,
+                onPressed: () => _newConversationWithTemplates(context),
               ),
             ],
           ),
@@ -948,6 +1059,16 @@ class _MessageBubble extends StatelessWidget {
                   c.toggleStar(message.id);
                 },
               ),
+            if (c != null && message.text.trim().isNotEmpty)
+              ListTile(
+                leading: const Icon(Icons.translate),
+                title: const Text('Translate'),
+                subtitle: const Text('On-device — foreign text to English'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  c.translateMessage(message.text);
+                },
+              ),
             if (message.role == MessageRole.user && c != null)
               ListTile(
                 leading: const Icon(Icons.edit_outlined),
@@ -1195,6 +1316,47 @@ class _ComposerState extends State<_Composer> {
     if (_voiceMode && mounted && !_listening) _startListening();
   }
 
+  /// Offline voice control: exact-phrase commands are executed locally
+  /// instead of being sent to the model. Matched phrases never reach
+  /// the conversation — Nova confirms with a short spoken line.
+  bool _handleVoiceCommand(String words) {
+    final lower = words.toLowerCase().replaceAll(RegExp(r'[.!?,]+$'), '');
+    String? confirm;
+    if (lower == 'new conversation' || lower == 'new chat' || lower == 'start a new chat') {
+      widget.chatController?.newConversation();
+      confirm = 'New conversation.';
+    } else if (lower == 'stop listening' || lower == 'stop voice mode' || lower == 'go to sleep') {
+      confirm = 'Stopping voice mode.';
+      TtsService.instance.speak(confirm);
+      _toggleListening();
+      return true;
+    } else if (lower == 'open notifications' || lower == 'show notifications' || lower == 'notification inbox') {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const NotificationInboxScreen()),
+      );
+      confirm = 'Here are your notifications.';
+    } else if (lower == 'open starred' || lower == 'show starred' || lower == 'starred messages') {
+      final c = widget.chatController;
+      if (c != null) {
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => StarredScreen(controller: c)),
+        );
+        confirm = 'Your starred messages.';
+      }
+    } else if (lower == 'open media' || lower == 'show media' || lower == 'photo gallery') {
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const MediaScreen()),
+      );
+      confirm = 'Your media gallery.';
+    }
+    if (confirm == null) return false;
+    TtsService.instance.speak(confirm);
+    // Commands end the listen cycle — reopen once the confirmation
+    // is spoken, same as after a reply.
+    _awaitingReply = true;
+    return true;
+  }
+
   Future<void> _toggleListening() async {
     if (_voiceMode) {
       _voiceMode = false;
@@ -1251,6 +1413,10 @@ class _ComposerState extends State<_Composer> {
                 offset: words.length,
               );
             }
+          }
+          if (words.isNotEmpty && _handleVoiceCommand(words)) {
+            words = '';
+            widget.controller.text = '';
           }
           if (words.isNotEmpty) {
             _awaitingReply = true;

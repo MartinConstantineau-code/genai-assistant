@@ -118,6 +118,21 @@ class SecurityService {
     return encrypter.decrypt64(j['data'] as String, iv: iv);
   }
 
+  /// Internal key for encrypted auto-backups: a random passphrase generated
+  /// once and kept in app-private preferences. Protects the backup file
+  /// against anyone browsing the shared storage folder — the key never
+  /// leaves the app's private sandbox.
+  static Future<String> backupKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    var key = prefs.getString('nova_backup_key');
+    if (key == null || key.isEmpty) {
+      final r = Random.secure();
+      key = base64Encode(List<int>.generate(32, (_) => r.nextInt(256)));
+      await prefs.setString('nova_backup_key', key);
+    }
+    return key;
+  }
+
   /// Panic-clear: every trace of user data — database, preferences,
   /// attachments, models stay (they're re-downloadable and huge).
   static Future<void> wipeAll() async {

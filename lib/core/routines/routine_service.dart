@@ -132,4 +132,53 @@ class RoutineService {
     }
     return d;
   }
+
+  /// One-shot scheduled prompt — the agent's schedule_message tool.
+  /// Fires a single notification at now + [minutes]; tapping it runs
+  /// the prompt in a fresh conversation (payload prefix schedmsg|).
+  static const schedPrefix = 'schedmsg|';
+  static const _onceIdBase = 9000;
+
+  Future<Map<String, dynamic>> scheduleOnce(
+    String prompt,
+    double minutes,
+  ) async {
+    final ok = await ReminderService.instance.initializeCore();
+    if (!ok) return {'error': 'notifications unavailable'};
+    final fln = FlutterLocalNotificationsPlugin();
+    await fln.initialize(
+      settings: const InitializationSettings(
+        android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+      ),
+    );
+    final id = DateTime.now().millisecondsSinceEpoch % 500;
+    final when = tz.TZDateTime.now(tz.local).add(
+      Duration(milliseconds: (minutes * 60000).round()),
+    );
+    await fln.zonedSchedule(
+      id: _onceIdBase + id,
+      title: 'Nova — scheduled message',
+      body: prompt,
+      scheduledDate: when,
+      payload: '$schedPrefix$prompt',
+      notificationDetails: const NotificationDetails(
+        android: AndroidNotificationDetails(
+          'nova_routines',
+          'Routines',
+          channelDescription: 'Scheduled routines you created',
+          importance: Importance.high,
+          priority: Priority.high,
+        ),
+      ),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+    );
+    final at = DateTime.now().add(
+      Duration(milliseconds: (minutes * 60000).round()),
+    );
+    return {
+      'scheduled': prompt,
+      'fires_at':
+          '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}',
+    };
+  }
 }

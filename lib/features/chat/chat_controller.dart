@@ -50,6 +50,32 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  /// Content shared into Nova from another app: starts a fresh
+  /// conversation and sends it as a user message so the model reacts
+  /// immediately. Images become image attachments; text rides as the
+  /// prompt (a lone URL is still just text — the model decides what
+  /// to do with it).
+  Future<void> sendShared(String? text, List<String> files) async {
+    await newConversation();
+    if (files.isEmpty) {
+      await send(text ?? '');
+      return;
+    }
+    // One message per image so vision context accumulates them all;
+    // the text question rides on the last one.
+    for (var i = 0; i < files.length; i++) {
+      final isLast = i == files.length - 1;
+      await send(
+        isLast ? (text ?? '') : '',
+        imagePath: files[i],
+      );
+      // Wait for each turn so ordering is deterministic.
+      while (generating) {
+        await Future<void>.delayed(const Duration(milliseconds: 200));
+      }
+    }
+  }
+
   Future<void> disposeService() => _inference.dispose();
 
   Future<void> loadHistory() async {
@@ -425,6 +451,21 @@ class ChatController extends ChangeNotifier {
   /// Generate an assistant reply without a user bubble — for proactive
   /// output like the morning briefing, where the prompt comes from Nova
   /// itself rather than anything the user typed.
+  /// On-device translation: the model detects the source language
+  /// itself — foreign text comes back in English, English text in
+  /// French (the user's locale family). Runs as an assistant turn so
+  /// it streams like any reply and stays in the conversation.
+  Future<void> translateMessage(String text) async {
+    if (generating) return;
+    final snippet = text.length > 2000 ? text.substring(0, 2000) : text;
+    await generateSystem(
+      'Translate this text. If it is not in English, translate it to '
+      'English. If it is already in English, translate it to French. '
+      'Output ONLY the translation, one line naming the detected source '
+      'language first in the form "(detected: X)". Text:\n"$snippet"',
+    );
+  }
+
   Future<void> generateSystem(String prompt) async {
     if (generating) return;
     // No retrieval: grounding a proactive briefing in whatever random
