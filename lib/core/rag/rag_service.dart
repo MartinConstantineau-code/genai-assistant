@@ -167,20 +167,52 @@ class RagService {
   }
 
   /// Index a document file. Returns the number of chunks stored.
+  /// PDFs chunk per page so citations can name the exact page; other
+  /// formats chunk linearly through the text.
   Future<int> importDocument(String path) async {
     final index = _index;
     if (index == null) throw StateError('RAG not initialized');
     final name = p.basename(path);
-    final chunks = chunk(await extractText(path));
-    for (var i = 0; i < chunks.length; i++) {
-      await index.add(
-        id: '$name#$i',
-        document: EmbeddingInput.text(chunks[i]),
-        metadata: jsonEncode({'doc': name, 'chunk': i}),
-      );
+    var count = 0;
+    if (path.toLowerCase().endsWith('.pdf')) {
+      count = await _importPdfPages(index, path, name);
+    } else {
+      final chunks = chunk(await extractText(path));
+      for (var i = 0; i < chunks.length; i++) {
+        await index.add(
+          id: '$name#$i',
+          document: EmbeddingInput.text(chunks[i]),
+          metadata: jsonEncode({'doc': name, 'chunk': i}),
+        );
+      }
+      count = chunks.length;
     }
     await index.flush();
-    return chunks.length;
+    return count;
+  }
+
+  Future<int> _importPdfPages(dynamic index, String path, String name) async {
+    final doc = await PdfDocument.openFile(path);
+    var count = 0;
+    try {
+      var pageNo = 0;
+      for (final page in doc.pages) {
+        pageNo++;
+        final text = await page.loadText();
+        final chunks = chunk(text?.fullText ?? '');
+        for (var i = 0; i < chunks.length; i++) {
+          await index.add(
+            id: '$name#p$pageNo.$i',
+            document: EmbeddingInput.text(chunks[i]),
+            metadata: jsonEncode({'doc': name, 'chunk': i, 'page': pageNo}),
+          );
+          count++;
+        }
+      }
+    } finally {
+      await doc.dispose();
+    }
+    return count;
   }
 
   /// Index one chat exchange as a pseudo-document chunk so retrieval
@@ -278,7 +310,12 @@ class RagService {
   static String _docOf(String? metadata) {
     try {
       final meta = jsonDecode(metadata ?? '{}') as Map<String, dynamic>;
-      return (meta['doc'] ?? '').toString();
+      final doc = (meta['doc'] as String?) ?? '';
+      final page = meta['page'];
+      if (doc.isNotEmpty && page is int) {
+        return doc + ' p.' + page.toString();
+      }
+      return doc;
     } catch (_) {
       return '';
     }

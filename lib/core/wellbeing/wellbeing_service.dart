@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../achievements/achievements_service.dart';
+
 /// Journaling streaks and mood tracking. A day counts as journaled when
 /// the user sends a message in a journal-templated conversation. Moods
 /// are logged by the model through the log_mood tool when the user
@@ -20,6 +22,7 @@ class WellbeingService {
     if (!days.contains(today)) {
       days.add(today);
       await prefs.setString(_daysKey, jsonEncode(days));
+      AchievementsService.checkJournalStreak(await streak());
     }
   }
 
@@ -69,6 +72,7 @@ class WellbeingService {
     } catch (_) {
       entries = [];
     }
+    AchievementsService.unlock('mood_first');
     entries.add({
       'at': DateTime.now().millisecondsSinceEpoch,
       'mood': mood.clamp(1, 5),

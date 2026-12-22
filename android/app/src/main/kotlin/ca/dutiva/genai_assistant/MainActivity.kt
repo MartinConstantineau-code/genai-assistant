@@ -11,9 +11,33 @@ class MainActivity : FlutterFragmentActivity() {
     // Shared content from other apps, buffered until Dart consumes it.
     private var pendingShare: HashMap<String, Any?>? = null
 
+    // External API: other apps can ask Nova things with an ASK intent —
+    // the prompt is consumed by Dart like a widget voice-note tap.
+    private var pendingAsk: String? = null
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         pendingShare = extractShare(intent)
+        pendingAsk = extractAsk(intent)
+    }
+
+    private fun extractAsk(i: Intent?): String? {
+        if (i?.action != "ca.dutiva.genai_assistant.ASK") return null
+        val prompt = i.getStringExtra("prompt") ?: return null
+        i.removeExtra("prompt")
+        // The caller says where answers should go: explicit-package
+        // broadcasts are the only kind modern Android delivers reliably.
+        i.getStringExtra("reply_package")?.let {
+            replyTarget = it
+            i.removeExtra("reply_package")
+        }
+        return prompt.ifBlank { null }
+    }
+
+    companion object {
+        // Package the next reply broadcast targets — set by the caller's
+        // reply_package extra, defaulting to any registered receiver.
+        var replyTarget: String? = null
     }
 
     // Reads EXTRA_TEXT / EXTRA_STREAM out of a SEND intent, copying any
@@ -60,11 +84,78 @@ class MainActivity : FlutterFragmentActivity() {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nova/settings")
             .setMethodCallHandler { call, result ->
-                if (call.method == "openNotificationAccess") {
-                    startActivity(
-                        Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
+                when (call.method) {
+                    "openNotificationAccess" -> {
+                        startActivity(
+                            Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                        result.success(null)
+                    }
+                    // External API: Dart asks once at startup whether an
+                    // ASK intent launched the app.
+                    "consumeAsk" -> {
+                        result.success(pendingAsk)
+                        pendingAsk = null
+                    }
+                    // Intents hub: device panels any app may open.
+                    "openPanel" -> {
+                        val kind = call.argument<String>("kind") ?: "settings"
+                        val action = when (kind) {
+                            "wifi" -> android.provider.Settings.ACTION_WIFI_SETTINGS
+                            "bluetooth" -> android.provider.Settings.ACTION_BLUETOOTH_SETTINGS
+                            "display" -> android.provider.Settings.ACTION_DISPLAY_SETTINGS
+                            "location" -> android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS
+                            "apps" -> android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS
+                            "battery" -> android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS
+                            else -> android.provider.Settings.ACTION_SETTINGS
+                        }
+                        startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(null)
+                    }
+                    // Media volume 0-100 — no permission needed.
+                    "setVolume" -> {
+                        val percent = call.argument<Int>("percent") ?: 50
+                        val audio = getSystemService(android.media.AudioManager::class.java)
+                        val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+                        val level = (max * percent.coerceIn(0, 100)) / 100
+                        audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, level, 0)
+                        result.success(level * 100 / max)
+                    }
+                    // Screen brightness needs the WRITE_SETTINGS special
+                    // permission — send the user to grant it once.
+                    "setBrightness" -> {
+                        val percent = call.argument<Int>("percent") ?: 50
+                        if (!android.provider.Settings.System.canWrite(this)) {
+                            startActivity(
+                                Intent(android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                            result.success(-1)
+                        } else {
+                            android.provider.Settings.System.putInt(
+                                contentResolver,
+                                android.provider.Settings.System.SCREEN_BRIGHTNESS,
+                                (255 * percent.coerceIn(1, 100)) / 100,
+                            )
+                            result.success(percent)
+                        }
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+        // External API responses: forward Dart's reply broadcast as an
+        // Android broadcast other apps can register a receiver for.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "nova/broadcast")
+            .setMethodCallHandler { call, result ->
+                if (call.method == "reply") {
+                    val text = call.argument<String>("text") ?: ""
+                    val intent = Intent("ca.dutiva.genai_assistant.RESPONSE")
+                        .putExtra("reply", text)
+                    // Replies are private: when the caller named its
+                    // package, only that package can receive the answer.
+                    replyTarget?.let { intent.setPackage(it) }
+                    sendBroadcast(intent)
                     result.success(null)
                 } else {
                     result.notImplemented()
@@ -140,5 +231,8 @@ class MainActivity : FlutterFragmentActivity() {
         }
         val share = extractShare(intent)
         if (share != null) channel?.invokeMethod("sharedContent", share)
+        // Warm ASK intents — cold ones are consumed by Dart at startup.
+        val ask = extractAsk(intent)
+        if (ask != null) channel?.invokeMethod("askStart", ask)
     }
 }

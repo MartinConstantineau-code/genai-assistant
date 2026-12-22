@@ -15,12 +15,16 @@ class SettingsController extends ChangeNotifier {
   static const _kHfToken = 'huggingface_token';
   static const _kModelUrl = 'model_url';
   static const _kSpeak = 'speak_replies';
+  static const _kHighContrast = 'high_contrast';
+  static const _kTextScale = 'text_scale';
 
   BackendKind backend = BackendKind.onDevice;
   String geminiApiKey = '';
   String huggingFaceToken = '';
   String modelUrl = LocalGemmaService.defaultModelUrl;
   bool speakReplies = true;
+  bool highContrast = false;
+  double textScale = 1.0;
 
   static Future<SettingsController> load() async {
     final c = SettingsController._();
@@ -31,6 +35,8 @@ class SettingsController extends ChangeNotifier {
     c.huggingFaceToken = prefs.getString(_kHfToken) ?? '';
     c.modelUrl = prefs.getString(_kModelUrl) ?? c.modelUrl;
     c.speakReplies = prefs.getBool(_kSpeak) ?? true;
+    c.highContrast = prefs.getBool(_kHighContrast) ?? false;
+    c.textScale = prefs.getDouble(_kTextScale) ?? 1.0;
     return c;
   }
 
@@ -41,6 +47,8 @@ class SettingsController extends ChangeNotifier {
     await prefs.setString(_kHfToken, huggingFaceToken);
     await prefs.setString(_kModelUrl, modelUrl);
     await prefs.setBool(_kSpeak, speakReplies);
+    await prefs.setBool(_kHighContrast, highContrast);
+    await prefs.setDouble(_kTextScale, textScale);
   }
 
   Future<void> update({
@@ -49,12 +57,16 @@ class SettingsController extends ChangeNotifier {
     String? huggingFaceToken,
     String? modelUrl,
     bool? speakReplies,
+    bool? highContrast,
+    double? textScale,
   }) async {
     this.backend = backend ?? this.backend;
     this.geminiApiKey = geminiApiKey ?? this.geminiApiKey;
     this.huggingFaceToken = huggingFaceToken ?? this.huggingFaceToken;
     this.modelUrl = modelUrl ?? this.modelUrl;
     this.speakReplies = speakReplies ?? this.speakReplies;
+    this.highContrast = highContrast ?? this.highContrast;
+    this.textScale = textScale ?? this.textScale;
     await _save();
     notifyListeners();
   }

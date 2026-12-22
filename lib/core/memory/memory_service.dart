@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../achievements/achievements_service.dart';
+
 /// Persistent memory of user facts and preferences across chats.
 /// The model writes through the `remember`/`forget` tools; every prompt
 /// carries the current list so Nova actually uses them. Stored as a plain
@@ -65,6 +67,7 @@ class MemoryService {
       return 'memory full (50 facts) — forget something first';
     }
     _cache!.add(trimmed);
+    if (_cache!.length >= 10) AchievementsService.unlock('memory_10');
     await _persist();
     return 'remembered';
   }

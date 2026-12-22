@@ -9,6 +9,7 @@ import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter/services.dart';
 import 'package:torch_light/torch_light.dart';
 
 import '../imagegen/image_gen_service.dart';
@@ -22,6 +23,8 @@ import '../usage/usage_stats.dart';
 /// Built-in tools Nova exposes to the on-device model. datetime, calculate
 /// and battery run locally and offline; web_search needs connectivity;
 /// reminders fire even after the app closes.
+const _settingsChannel = MethodChannel('nova/settings');
+
 class NovaTools {
   /// The tool list the active focus mode allows — disabled tools never
   /// reach the model at all, so it can't even try to call them.
@@ -243,6 +246,56 @@ class NovaTools {
           'Get the device battery level as a percentage and whether it is '
           'charging. Use when the user asks about battery or charge state.',
       parameters: {'type': 'object', 'properties': <String, dynamic>{}},
+    ),
+    const Tool(
+      name: 'open_device_settings',
+      description:
+          'Open a device settings panel: wifi, bluetooth, display, location, '
+          'apps, battery, or general settings. Use when the user wants to '
+          'change a system setting or connect to wifi/bluetooth.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'panel': {
+            'type': 'string',
+            'description':
+                'One of: wifi, bluetooth, display, location, apps, battery, settings',
+          },
+        },
+        'required': ['panel'],
+      },
+    ),
+    const Tool(
+      name: 'set_volume',
+      description:
+          'Set the media volume as a percentage 0-100. Use when the user '
+          'asks to turn the volume up, down, mute or set a level.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'percent': {
+            'type': 'integer',
+            'description': 'Volume percentage 0-100',
+          },
+        },
+        'required': ['percent'],
+      },
+    ),
+    const Tool(
+      name: 'set_brightness',
+      description:
+          'Set screen brightness as a percentage 1-100. Requires a one-time '
+          'system permission the user grants the first time.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'percent': {
+            'type': 'integer',
+            'description': 'Brightness percentage 1-100',
+          },
+        },
+        'required': ['percent'],
+      },
     ),
     const Tool(
       name: 'toggle_flashlight',
@@ -533,6 +586,45 @@ class NovaTools {
           'battery_percent': level,
           'charging': state == BatteryState.charging,
         };
+      case 'open_device_settings':
+        final panel = (args['panel'] ?? 'settings').toString();
+        try {
+          await _settingsChannel.invokeMethod<void>(
+            'openPanel',
+            {'kind': panel},
+          );
+          return {'opened': panel};
+        } catch (_) {
+          return {'error': 'could not open panel'};
+        }
+      case 'set_volume':
+        final percent = (args['percent'] as num?)?.toInt() ?? 50;
+        try {
+          final applied = await _settingsChannel.invokeMethod<int>(
+            'setVolume',
+            {'percent': percent},
+          );
+          return {'volume_percent': applied};
+        } catch (_) {
+          return {'error': 'could not set volume'};
+        }
+      case 'set_brightness':
+        final percent = (args['percent'] as num?)?.toInt() ?? 50;
+        try {
+          final applied = await _settingsChannel.invokeMethod<int>(
+            'setBrightness',
+            {'percent': percent},
+          );
+          if (applied == -1) {
+            return {
+              'error': 'permission needed — a settings page opened; '
+                  'allow Nova to modify system settings, then ask again',
+            };
+          }
+          return {'brightness_percent': applied};
+        } catch (_) {
+          return {'error': 'could not set brightness'};
+        }
       case 'toggle_flashlight':
         final on = args['on'] == true;
         try {

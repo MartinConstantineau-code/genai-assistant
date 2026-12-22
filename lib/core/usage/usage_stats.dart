@@ -88,6 +88,12 @@ class UsageStats {
 
   static Future<Map<String, dynamic>> snapshot() => _read();
 
+  /// Total user messages ever sent — for milestone achievements.
+  static Future<int> totalMessagesSent() async {
+    final d = await _read();
+    return (d['sent'] as num?)?.toInt() ?? 0;
+  }
+
   static Future<void> reset() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_key);

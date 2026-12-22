@@ -1,3 +1,4 @@
+import '../achievements/achievements_service.dart';
 import 'dart:convert';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -72,6 +73,7 @@ class RoutineService {
   }
 
   static Future<void> saveAll(List<Routine> routines) async {
+    if (routines.isNotEmpty) AchievementsService.unlock('routines_first');
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(
       _key,

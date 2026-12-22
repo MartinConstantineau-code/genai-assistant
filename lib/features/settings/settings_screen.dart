@@ -208,6 +208,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _WakeWordSwitch(),
           const _VoicePicker(),
           const SizedBox(height: 8),
+          Text(
+            'Accessibility',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          _AccessibilitySection(settings: widget.settings),
+          const SizedBox(height: 8),
           Text('Quick replies', style: Theme.of(context).textTheme.titleSmall),
           const _QuickRepliesEditor(),
           const SizedBox(height: 8),
@@ -768,6 +774,21 @@ class _DriveBackupTileState extends State<_DriveBackupTile> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
+  bool _syncOn = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    SharedPreferences.getInstance().then((prefs) {
+      if (mounted) {
+        setState(
+          () => _syncOn =
+              prefs.getBool(DriveBackupService.syncEnabledKey) ?? false,
+        );
+      }
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
@@ -850,6 +871,26 @@ class _DriveBackupTileState extends State<_DriveBackupTile> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
+          ),
+        if (_signedIn)
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Multi-device sync'),
+            subtitle: const Text(
+              'Merge conversations across your devices at startup',
+              style: TextStyle(fontSize: 12),
+            ),
+            value: _syncOn,
+            onChanged: (v) async {
+              setState(() => _syncOn = v);
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setBool(DriveBackupService.syncEnabledKey, v);
+              if (v) {
+                _snack('Syncing…');
+                final result = await DriveBackupService.instance.syncNow();
+                _snack(result != null ? 'Sync: ' + result : 'Sync failed');
+              }
+            },
           ),
       ],
     );
@@ -2022,6 +2063,56 @@ class _VoicePickerState extends State<_VoicePicker> {
           }
         },
       ),
+    );
+  }
+}
+
+/// High-contrast theme + text size — applied app-wide through the
+/// settings controller the whole app rebuilds on.
+class _AccessibilitySection extends StatefulWidget {
+  const _AccessibilitySection({required this.settings});
+
+  final SettingsController settings;
+
+  @override
+  State<_AccessibilitySection> createState() => _AccessibilitySectionState();
+}
+
+class _AccessibilitySectionState extends State<_AccessibilitySection> {
+  late double _scale = widget.settings.textScale;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('High contrast'),
+          subtitle: const Text(
+            'Stronger colors and outlines for readability',
+            style: TextStyle(fontSize: 12),
+          ),
+          value: widget.settings.highContrast,
+          onChanged: (v) {
+            widget.settings.update(highContrast: v);
+            setState(() {});
+          },
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Text size'),
+          subtitle: Slider(
+            value: _scale,
+            min: 0.85,
+            max: 1.6,
+            divisions: 5,
+            label: (_scale * 100).round().toString() + '%',
+            onChanged: (v) => setState(() => _scale = v),
+            onChangeEnd: (v) => widget.settings.update(textScale: v),
+          ),
+          trailing: Text((_scale * 100).round().toString() + '%'),
+        ),
+      ],
     );
   }
 }

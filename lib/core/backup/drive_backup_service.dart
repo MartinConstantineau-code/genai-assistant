@@ -6,6 +6,8 @@ import 'package:googleapis/drive/v3.dart' as drive;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auto_backup_service.dart';
+import '../../features/chat/history_store.dart';
+import '../memory/memory_service.dart';
 
 /// Backup sync to the user's own Google Drive, in the hidden
 /// appDataFolder — invisible in their Drive UI, exactly right for
@@ -115,6 +117,44 @@ class DriveBackupService {
       return null;
     } catch (e) {
       return 'Drive backup failed';
+    }
+  }
+
+  /// Multi-device sync: download the cloud copy, merge its conversations
+  /// and memories into local storage (imports are idempotent — union
+  /// semantics, nothing ever deleted), then upload the merged result so
+  /// every device converges on the same superset. Returns a summary or
+  /// null when sync didn't run.
+  static const syncEnabledKey = 'nova_drive_sync_enabled';
+
+  Future<String?> syncNow() async {
+    try {
+      final remote = await download();
+      var mergedConversations = 0;
+      var mergedMemories = 0;
+      if (remote != null) {
+        if (remote['conversations'] is List) {
+          mergedConversations = await HistoryStore.instance
+              .importAll(remote['conversations'] as List);
+        }
+        if (remote['memories'] is List) {
+          mergedMemories =
+              await MemoryService.mergeAll(remote['memories'] as List);
+        }
+      }
+      // Upload back the union — this device may have conversations the
+      // cloud copy didn't. Upload failures are non-fatal: the merge is
+      // already the valuable half.
+      await backupNow();
+      return remote == null
+          ? 'uploaded'
+          : 'merged ' +
+              mergedConversations.toString() +
+              ' conversations, ' +
+              mergedMemories.toString() +
+              ' memories';
+    } catch (_) {
+      return null;
     }
   }
 

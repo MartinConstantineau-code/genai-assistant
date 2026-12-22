@@ -89,3 +89,28 @@ flutter build apk --debug
 Requires Flutter 3.50.x. Note: this Flutter version deprecates
 `package:flutter/material.dart` — import `package:material_ui/material_ui.dart`
 instead, and use `RadioGroup` rather than per-tile `groupValue`.
+
+## External API for other apps (experimental)
+
+Other Android apps can ask Nova things directly:
+
+```kotlin
+val intent = Intent("ca.dutiva.genai_assistant.ASK")
+    .setPackage("ca.dutiva.genai_assistant")
+    .putExtra("prompt", "what is the weather like")
+    .putExtra("reply_package", packageName) // where answers go
+    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+startActivity(intent)
+```
+
+Replies broadcast back as action `ca.dutiva.genai_assistant.RESPONSE`
+with a `reply` string extra — if `reply_package` was set, the broadcast
+is explicit to your package so only your receivers see it. Register a
+manifest receiver for the action to collect answers.
+
+## Lockscreen / always-on display
+
+Android removed lockscreen widgets in API 21 and AOD content is
+OEM-controlled. What Nova offers instead: a screen saver (dream) that
+shows Nova's latest reply while charging/docked — enable under system
+Settings → Display → Screen saver → Nova.

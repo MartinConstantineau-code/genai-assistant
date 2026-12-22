@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/usage/usage_stats.dart';
+import '../../core/achievements/achievements_service.dart';
 import '../../core/wellbeing/wellbeing_service.dart';
 import '../../core/translation/translation_service.dart';
 
@@ -258,6 +259,9 @@ class ChatController extends ChangeNotifier {
     );
     _persist(messages[messages.length - 1]);
     UsageStats.trackMessageSent();
+    UsageStats.totalMessagesSent().then(AchievementsService.checkMessageCount);
+    if (imagePath != null) AchievementsService.unlock('vision_first');
+    if (attachmentType == 'voice') AchievementsService.unlock('voice_first');
     // Journal streaks: a user message in a journal-templated chat
     // counts the day as journaled.
     if (conversationTitle.startsWith('📔')) WellbeingService.markJournaled();
@@ -454,7 +458,7 @@ class ChatController extends ChangeNotifier {
                 batteryBefore: before,
                 batteryAfter: after,
               );
-            }).catchError((_) => -1);
+            }).catchError((_) {});
           }
           // Knowledge base: every completed exchange joins the
           // retrieval index, so questions can be answered from past

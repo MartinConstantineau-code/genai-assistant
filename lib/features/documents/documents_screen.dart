@@ -2,6 +2,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/rag/rag_service.dart';
+import '../../core/achievements/achievements_service.dart';
 
 /// Manage the documents Nova can answer questions about. Everything is
 /// indexed on-device: the files never leave the phone, and neither do
@@ -61,6 +62,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
         });
       }
       final chunks = await RagService.instance.importDocument(path);
+      if (chunks > 0) AchievementsService.unlock('doc_first');
       if (mounted) {
         setState(() => _status = 'Indexed $chunks chunks');
       }

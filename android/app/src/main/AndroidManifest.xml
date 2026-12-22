@@ -54,6 +54,13 @@
                 <category android:name="android.intent.category.DEFAULT"/>
                 <data android:mimeType="image/*"/>
             </intent-filter>
+            <!-- External API: other apps ask Nova by firing this action
+                 with a "prompt" string extra. Answers broadcast back as
+                 ca.dutiva.genai_assistant.RESPONSE with a "reply" extra. -->
+            <intent-filter>
+                <action android:name="ca.dutiva.genai_assistant.ASK"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+            </intent-filter>
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
@@ -102,6 +109,14 @@
         <receiver
             android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver"
             android:exported="false" />
+        <service
+            android:name=".NovaDreamService"
+            android:exported="true"
+            android:permission="android.permission.BIND_DREAM_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.dreams.DreamService" />
+            </intent-filter>
+        </service>
         <service
             android:name=".NovaNotificationListener"
             android:exported="true"

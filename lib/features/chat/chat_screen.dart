@@ -28,6 +28,7 @@ import '../media/media_screen.dart';
 import '../notifications/notification_inbox_screen.dart';
 import '../starred/starred_screen.dart';
 import '../wellbeing/wellbeing_screen.dart';
+import '../achievements/achievements_screen.dart';
 import 'history_store.dart';
 import '../search/search_screen.dart';
 
@@ -800,6 +801,18 @@ class _ChatScreenState extends State<ChatScreen> {
                     MaterialPageRoute<void>(
                       builder: (_) =>
                           StarredScreen(controller: widget.controller),
+                    ),
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.emoji_events_outlined),
+                title: const Text('Achievements'),
+                onTap: () {
+                  if (inDrawer) Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const AchievementsScreen(),
                     ),
                   );
                 },

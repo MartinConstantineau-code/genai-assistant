@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/backup/auto_backup_service.dart';
+import 'core/backup/drive_backup_service.dart';
 import 'core/security/security_service.dart';
 import 'core/briefing/briefing_data.dart';
 import 'core/notifications/notification_log.dart';
@@ -142,12 +143,32 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
     AutoBackupService.backupIfStale();
     _chat = _buildChat();
     _chat.loadHistory();
+    _wireAskApi();
     // Warm up retrieval only when the user has indexed documents before —
     // the embedding model download is triggered by imports, never at startup.
     RagService.instance.initializeIfIndexed();
     widget.settings.addListener(_onSettingsChanged);
     _wireVoiceAutostart();
     _wireMorningBriefing();
+  }
+
+  /// External ask API: other apps fire ca.dutiva.genai_assistant.ASK
+  /// with a prompt extra; we answer in a fresh conversation and the
+  /// reply broadcasts back as ca.dutiva.genai_assistant.RESPONSE.
+  static const _settingsChannel = MethodChannel('nova/settings');
+
+  void _wireAskApi() {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        final prompt = await _settingsChannel.invokeMethod<String>(
+          'consumeAsk',
+        );
+        if (prompt != null && prompt.isNotEmpty) {
+          await _chat.newConversation();
+          _chat.send(prompt);
+        }
+      } catch (_) {}
+    });
   }
 
   /// Morning briefing: a tap on the daily notification — cold or warm —
@@ -263,6 +284,15 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
       RoutineService.instance.scheduleAll();
     });
     ContactCareService.dailyCheck();
+    // Multi-device sync: merge the cloud copy into local history when
+    // the user enabled it — union semantics, never destructive.
+    SharedPreferences.getInstance().then((prefs) {
+      if (prefs.getBool(DriveBackupService.syncEnabledKey) ?? false) {
+        DriveBackupService.instance.syncNow().then((result) {
+          if (result != null) _chat.loadHistory();
+        });
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final payload = await ReminderService.instance.launchPayload();
       if (await _handleCarePayload(payload ?? '')) {
@@ -304,6 +334,13 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
       if (call.method == 'voiceStart') _chat.triggerVoiceAutostart();
       if (call.method == 'voiceNoteStart') _chat.triggerVoiceNote();
       if (call.method == 'newChatStart') _chat.newConversation();
+      if (call.method == 'askStart') {
+        final prompt = (call.arguments ?? '').toString();
+        if (prompt.isNotEmpty) {
+          await _chat.newConversation();
+          _chat.send(prompt);
+        }
+      }
       if (call.method == 'briefingStart') runBriefing();
       if (call.method == 'sharedContent' && call.arguments is Map) {
         _handleShare(call.arguments as Map<dynamic, dynamic>);
@@ -344,6 +381,11 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
     final c = ChatController(widget.settings.buildService());
     c.onReplyComplete = (text) {
       if (widget.settings.speakReplies) TtsService.instance.speak(text);
+      // External API: every completed reply also broadcasts back so
+      // apps that fired an ASK intent can listen for the answer.
+      const MethodChannel('nova/broadcast')
+          .invokeMethod<void>('reply', {'text': text})
+          .catchError((_) {});
     };
     return c;
   }
@@ -381,15 +423,37 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Nova',
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-      ),
-      darkTheme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: Colors.teal,
-          brightness: Brightness.dark,
-        ),
-      ),
+      theme: widget.settings.highContrast
+          ? ThemeData(
+              colorScheme: const ColorScheme.highContrastLight(),
+            )
+          : ThemeData(
+              colorScheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+            ),
+      darkTheme: widget.settings.highContrast
+          ? ThemeData(
+              colorScheme: const ColorScheme.highContrastDark(),
+            )
+          : ThemeData(
+              colorScheme: ColorScheme.fromSeed(
+                seedColor: Colors.teal,
+                brightness: Brightness.dark,
+              ),
+            ),
+      // Accessibility text scaling: multiplies the system scale — the
+      // user controls it in Settings without touching the OS setting.
+      builder: (context, child) {
+        final scale = widget.settings.textScale;
+        if (scale == 1.0) return child ?? const SizedBox.shrink();
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(
+              MediaQuery.of(context).textScaler.scale(1.0) * scale,
+            ),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       localizationsDelegates: const [
         DefaultMaterialLocalizations.delegate,
         DefaultWidgetsLocalizations.delegate,
