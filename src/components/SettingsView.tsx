@@ -2,6 +2,7 @@ import React, { useRef, useState } from 'react';
 import { ArrowLeft, Download, Menu, Plus, Trash2, Upload } from 'lucide-react';
 import { FOCUS_MODES, PERSONALITY_TONES } from '../services/novaData';
 import type { ConversationTemplate, NovaSettings, PersonalityTone } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
   settings: NovaSettings;
@@ -109,6 +110,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       <div className="flex-1 overflow-y-auto p-4 sm:p-6">
         <div className="max-w-2xl mx-auto space-y-6 pb-8">
+          {/* Install App (Android / Desktop / iOS PWA) */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-3"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+          >
+            <h2
+              className="text-sm font-semibold uppercase tracking-wider"
+              style={{ color: 'var(--nova-primary)' }}
+            >
+              Install App
+            </h2>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--nova-muted)' }}>
+              Install Nova directly on your Android phone, iPhone, or desktop for a standalone
+              full-screen app experience with offline access to saved chats, documents, and
+              memories.
+            </p>
+            <PWAInstallButton variant="settings" />
+          </section>
+
           {/* Personality */}
           <section
             className="p-4 sm:p-5 rounded-2xl border space-y-4"

@@ -12,6 +12,7 @@ import {
   Pencil,
   Send,
   Settings,
+  Share2,
   Sparkles,
   Star,
   Volume2,
@@ -19,6 +20,8 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatMessage, Conversation, FocusModeDef, NovaSettings } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
+import { triggerHaptic } from './MobileBottomNav';
 
 interface ChatViewProps {
   conversation: Conversation;
@@ -98,6 +101,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
     e?.preventDefault();
     const trimmed = input.trim();
     if ((!trimmed && !pendingImage) || isSending) return;
+    triggerHaptic(10);
     onSendMessage(trimmed, pendingImage);
     setInput('');
     setPendingImage(undefined);
@@ -155,12 +159,29 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const copyText = async (msg: ChatMessage) => {
     try {
       await navigator.clipboard.writeText(msg.text);
+      triggerHaptic(6);
       setCopiedId(msg.id);
       setTimeout(() => setCopiedId(null), 1500);
     } catch {
       // Clipboard unavailable
     }
   };
+
+  const shareText = async (msg: ChatMessage) => {
+    if (typeof navigator === 'undefined' || typeof navigator.share !== 'function') return;
+    try {
+      triggerHaptic(8);
+      await navigator.share({
+        title: settings.assistantName || 'Nova',
+        text: msg.text,
+      });
+    } catch {
+      // User cancelled share sheet
+    }
+  };
+
+  const canWebShare =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
 
   const saveTitle = () => {
     const trimmed = titleDraft.trim();
@@ -242,6 +263,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
         </div>
 
         <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+          <PWAInstallButton variant="compact" />
+
           <button
             type="button"
             onClick={onToggleWebSearch}
@@ -450,6 +473,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         style={{ color: 'var(--nova-muted)' }}
                       >
                         <Volume2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    {canWebShare && !msg.error && (
+                      <button
+                        type="button"
+                        onClick={() => shareText(msg)}
+                        title="Share"
+                        className="p-1 rounded hover:bg-black/5 cursor-pointer"
+                        style={{ color: 'var(--nova-muted)' }}
+                      >
+                        <Share2 className="w-3.5 h-3.5" />
                       </button>
                     )}
                   </div>

@@ -51,6 +51,8 @@ import { MemoriesView } from './components/MemoriesView';
 import { WellbeingView } from './components/WellbeingView';
 import { AchievementsView, StarredView } from './components/AchievementsView';
 import { SettingsView } from './components/SettingsView';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import { MobileBottomNav } from './components/MobileBottomNav';
 
 function makeId(prefix = 'id'): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -510,7 +512,7 @@ export function App() {
 
   return (
     <div
-      className="h-screen w-screen overflow-hidden flex"
+      className="h-[100dvh] w-screen overflow-hidden flex"
       style={{ backgroundColor: 'var(--nova-bg)', color: 'var(--nova-text)' }}
     >
       <Sidebar
@@ -642,6 +644,8 @@ export function App() {
             {toast}
           </div>
         )}
+        <OfflineIndicator />
+        <MobileBottomNav activeView={activeView} onNavigate={setActiveView} />
       </main>
     </div>
   );

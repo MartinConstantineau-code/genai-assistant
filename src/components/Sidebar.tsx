@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ActiveView, Conversation, ConversationTemplate } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   assistantName: string;
@@ -298,6 +299,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </button>
           );
         })}
+        <div className="pt-1.5">
+          <PWAInstallButton variant="sidebar" />
+        </div>
       </div>
     </aside>
   );
