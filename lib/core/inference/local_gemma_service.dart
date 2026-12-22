@@ -75,7 +75,9 @@ class LocalGemmaService implements InferenceService {
     // projector plumbing Nova doesn't ship.
     final vision = modelUrl.endsWith('.litertlm');
     _model = await FlutterEdgeAi.getActiveModel(
-      maxTokens: 2048,
+      // The system instruction plus the tool schemas render at ~3000
+      // tokens on their own — 2048 doesn't fit the prompt at all.
+      maxTokens: 4096,
       supportImage: vision,
     );
     _chat = await _model!.openChat(

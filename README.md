@@ -154,8 +154,21 @@ distros the UI runs but on-device inference cannot load — use a newer
 distro or rebuild llamadart from source. Model downloads, chat,
 settings, documents, memory and the rest of the app work everywhere.
 
-## Web — experimental
+## Web — experimental, inference verified
 
-`flutter build web` compiles and the UI renders in the browser.
-In-browser WASM inference is unverified — treat the web build as a
-preview surface, not a supported runtime yet.
+Build with `flutter build web --wasm` (the default dart2js build does
+not support the inference bridge). Verified end-to-end in Chrome:
+in-browser GGUF download, caching, and WASM inference with tool use.
+
+Deployment requirements:
+- serve with `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp` headers (a `_headers`
+  file ships in `web/` for hosts that support it)
+- models must be hosted same-origin: HuggingFace does not send CORS
+  headers for cross-origin browser downloads, so a production web
+  deployment needs to mirror the GGUF files itself
+- expect multi-minute first-run model caching; inference speed depends
+  on WebGPU availability, with a WASM CPU fallback
+
+Not yet wired on web: voice input/output, notifications, and every
+Android-platform feature — treat the web build as chat-only for now.
