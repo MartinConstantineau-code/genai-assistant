@@ -667,6 +667,18 @@ class _MessageBubble extends StatelessWidget {
                   if (text != null) onEdit?.call(text);
                 },
               ),
+            if (message.role == MessageRole.user && c != null)
+              ListTile(
+                leading: const Icon(Icons.fork_right),
+                title: const Text('Fork from here'),
+                subtitle: const Text(
+                  'Branch into a new conversation — the original is kept',
+                ),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  c.forkFrom(message.id);
+                },
+              ),
             if (message.role == MessageRole.assistant &&
                 isLastAssistant &&
                 c != null)

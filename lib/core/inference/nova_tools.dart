@@ -14,6 +14,7 @@ import 'package:torch_light/torch_light.dart';
 import '../imagegen/image_gen_service.dart';
 import '../memory/memory_service.dart';
 import '../notifications/reminder_service.dart';
+import '../usage/usage_stats.dart';
 
 /// Built-in tools Nova exposes to the on-device model. datetime, calculate
 /// and battery run locally and offline; web_search needs connectivity;
@@ -243,6 +244,7 @@ class NovaTools {
     String name,
     Map<String, dynamic> args,
   ) async {
+    UsageStats.trackTool(name);
     switch (name) {
       case 'get_current_datetime':
         final now = DateTime.now();

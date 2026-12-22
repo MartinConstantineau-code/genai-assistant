@@ -23,12 +23,13 @@ class HistoryStore {
     try {
       return _db = await openDatabase(
         p.join(await getDatabasesPath(), 'chat_history.db'),
-        version: 5,
+        version: 6,
         onCreate: (db, _) async {
           await db.execute(
             'CREATE TABLE $_conversations('
             'id TEXT PRIMARY KEY, title TEXT, '
-            'created_at INTEGER, updated_at INTEGER)',
+            'created_at INTEGER, updated_at INTEGER, '
+            'pinned INTEGER DEFAULT 0, folder TEXT)',
           );
           await db.execute(
             'CREATE TABLE $_messages('
@@ -79,6 +80,19 @@ class HistoryStore {
             await db.execute(
               'ALTER TABLE $_conversations ADD COLUMN folder TEXT',
             );
+          }
+          if (oldV < 6) {
+            // Fresh installs of the v5 build created the conversations
+            // table WITHOUT pinned/folder (onCreate lacked them), so the
+            // columns can be missing at any version — add defensively.
+            for (final col in [
+              'ALTER TABLE $_conversations ADD COLUMN pinned INTEGER DEFAULT 0',
+              'ALTER TABLE $_conversations ADD COLUMN folder TEXT',
+            ]) {
+              try {
+                await db.execute(col);
+              } catch (_) {} // column already present
+            }
           }
         },
       );

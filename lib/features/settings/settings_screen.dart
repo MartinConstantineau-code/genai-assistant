@@ -17,6 +17,7 @@ import '../../core/briefing/briefing_data.dart';
 import '../../core/inference/nova_tools.dart';
 import '../../core/quickreplies/quick_replies.dart';
 import '../../core/routines/routine_service.dart';
+import '../usage/usage_screen.dart';
 import '../../core/notifications/reminder_service.dart';
 import '../../core/imagegen/image_gen_service.dart';
 import '../../core/memory/memory_service.dart';
@@ -208,6 +209,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute<void>(builder: (_) => const MemoriesScreen()),
+              );
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.insights_outlined),
+            title: const Text('Usage insights'),
+            subtitle: const Text('Messages, tokens, tools — all on-device'),
+            trailing: const Icon(Icons.chevron_right),
+            contentPadding: EdgeInsets.zero,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(builder: (_) => const UsageScreen()),
               );
             },
           ),

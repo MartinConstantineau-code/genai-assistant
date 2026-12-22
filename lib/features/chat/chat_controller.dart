@@ -5,6 +5,9 @@ import '../../core/memory/memory_service.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+
+import '../../core/usage/usage_stats.dart';
+
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/inference/inference_service.dart';
@@ -180,6 +183,7 @@ class ChatController extends ChangeNotifier {
       ),
     );
     _persist(messages[messages.length - 1]);
+    UsageStats.trackMessageSent();
     const genericTitles = {'New conversation', 'Conversation'};
     if (genericTitles.contains(conversationTitle) && trimmed.isNotEmpty) {
       conversationTitle = trimmed.length > 40
@@ -204,6 +208,7 @@ class ChatController extends ChangeNotifier {
     bool useRag = true,
   }) async {
     generating = true;
+    final genStart = DateTime.now();
     final pending = ChatMessage(
       id: '${conversationId}_a${_counter++}',
       role: MessageRole.assistant,
@@ -315,6 +320,10 @@ class ChatController extends ChangeNotifier {
         if (messages[i].text.isNotEmpty) {
           onReplyComplete?.call(messages[i].text);
           _publishToWidget(messages[i].text);
+          UsageStats.trackReply(
+            messages[i].text,
+            DateTime.now().difference(genStart).inMilliseconds,
+          );
         }
       }
       generating = false;
@@ -389,6 +398,43 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
     await _inference.resetContext(replay: List.unmodifiable(messages));
     return text;
+  }
+
+  /// Non-destructive alternative to edit-and-resend: copies the
+  /// conversation up to and including [messageId] into a new conversation
+  /// and switches to it. The original is untouched.
+  Future<void> forkFrom(String messageId) async {
+    if (generating) return;
+    final i = messages.indexWhere((m) => m.id == messageId);
+    if (i < 0) return;
+    final branch = messages
+        .sublist(0, i + 1)
+        .where((m) => !m.isStreaming)
+        .toList();
+    final sourceTitle = conversationTitle;
+    await newConversation();
+    conversationTitle = 'Fork: $sourceTitle';
+    await HistoryStore.instance.upsertConversation(
+      conversationId,
+      conversationTitle,
+    );
+    conversations = await HistoryStore.instance.loadConversations();
+    for (final m in branch) {
+      final copy = ChatMessage(
+        id: '${conversationId}_f${_counter++}',
+        role: m.role,
+        text: m.text,
+        createdAt: m.createdAt,
+        imagePath: m.imagePath,
+        sources: m.sources,
+      );
+      messages.add(copy);
+      _persist(copy);
+    }
+    // Rebuild the model's context around the branch — same treatment as
+    // switching conversations, since the engine owns its transcript.
+    await _inference.resetContext(replay: List.unmodifiable(messages));
+    notifyListeners();
   }
 
   /// Plain-text transcript for copy/export.
