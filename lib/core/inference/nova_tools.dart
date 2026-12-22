@@ -1,8 +1,13 @@
+import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:add_2_calendar/add_2_calendar.dart';
+import 'package:android_intent_plus/android_intent.dart';
 import 'package:battery_plus/battery_plus.dart';
+import 'package:flutter_contacts/flutter_contacts.dart' as contacts;
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:http/http.dart' as http;
+import 'package:torch_light/torch_light.dart';
 
 import '../notifications/reminder_service.dart';
 
@@ -86,6 +91,91 @@ class NovaTools {
         'properties': <String, dynamic>{},
       },
     ),
+    const Tool(
+      name: 'toggle_flashlight',
+      description:
+          'Turn the device flashlight (torch) on or off. Use when the user '
+          'asks for light, flashlight or torch.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'on': {
+            'type': 'boolean',
+            'description': 'true to turn the flashlight on, false for off',
+          },
+        },
+        'required': ['on'],
+      },
+    ),
+    const Tool(
+      name: 'set_alarm',
+      description:
+          'Set an alarm in the device clock app at a given time of day. Use '
+          'when the user asks for an alarm or to be woken up. Times are in '
+          '24h format.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'hour': {
+            'type': 'number',
+            'description': 'Hour of day, 0-23',
+          },
+          'minute': {
+            'type': 'number',
+            'description': 'Minute of hour, 0-59',
+          },
+          'label': {
+            'type': 'string',
+            'description': 'Optional alarm label',
+          },
+        },
+        'required': ['hour', 'minute'],
+      },
+    ),
+    const Tool(
+      name: 'add_calendar_event',
+      description:
+          'Open the device calendar to create an event, prefilled with '
+          'title and start time. Use when the user asks to add or schedule '
+          'something in their calendar.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'title': {
+            'type': 'string',
+            'description': 'Event title',
+          },
+          'in_minutes': {
+            'type': 'number',
+            'description':
+                'Minutes from now when the event starts. Use 60 for one '
+                'hour from now, 1440 for same time tomorrow.',
+          },
+          'duration_minutes': {
+            'type': 'number',
+            'description': 'Event length in minutes, default 60',
+          },
+        },
+        'required': ['title', 'in_minutes'],
+      },
+    ),
+    const Tool(
+      name: 'search_contacts',
+      description:
+          'Search the device contacts by name and return matching names '
+          'with phone numbers. Use when the user asks about a contact or '
+          'someone\'s phone number.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'query': {
+            'type': 'string',
+            'description': 'Name or partial name to search for',
+          },
+        },
+        'required': ['query'],
+      },
+    ),
   ];
 
   /// Execute one tool call by name with decoded JSON arguments.
@@ -132,6 +222,103 @@ class NovaTools {
           'battery_percent': level,
           'charging': state == BatteryState.charging,
         };
+      case 'toggle_flashlight':
+        final on = args['on'] == true;
+        try {
+          if (on) {
+            await TorchLight.enableTorch();
+          } else {
+            await TorchLight.disableTorch();
+          }
+          return {'flashlight': on ? 'on' : 'off'};
+        } catch (e) {
+          return {'error': 'flashlight unavailable on this device'};
+        }
+      case 'set_alarm':
+        final hour = (args['hour'] as num?)?.toInt();
+        final minute = (args['minute'] as num?)?.toInt();
+        if (hour == null || minute == null || hour < 0 || hour > 23 ||
+            minute < 0 || minute > 59) {
+          return {'error': 'need valid hour (0-23) and minute (0-59)'};
+        }
+        if (!Platform.isAndroid) {
+          return {'error': 'alarms are only supported on Android'};
+        }
+        try {
+          final intent = AndroidIntent(
+            action: 'android.intent.action.SET_ALARM',
+            arguments: {
+              'android.intent.extra.alarm.HOUR': hour,
+              'android.intent.extra.alarm.MINUTES': minute,
+              'android.intent.extra.alarm.MESSAGE':
+                  (args['label'] ?? '').toString(),
+              'android.intent.extra.alarm.SKIP_UI': false,
+            },
+          );
+          await intent.launch();
+          return {
+            'alarm_set':
+                '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}',
+          };
+        } catch (e) {
+          return {'error': 'could not open the clock app'};
+        }
+      case 'add_calendar_event':
+        final title = (args['title'] ?? '').toString().trim();
+        final minutes = (args['in_minutes'] as num?)?.toDouble();
+        if (title.isEmpty || minutes == null || minutes < 0) {
+          return {'error': 'need non-empty title and positive in_minutes'};
+        }
+        final start = DateTime.now().add(Duration(minutes: minutes.round()));
+        final duration =
+            (args['duration_minutes'] as num?)?.toInt() ?? 60;
+        try {
+          final event = Event(
+            title: title,
+            startDate: start,
+            endDate: start.add(Duration(minutes: duration)),
+          );
+          final added = await Add2Calendar.addEvent2Cal(event);
+          return {
+            'calendar_opened': added,
+            'title': title,
+            'starts': start.toIso8601String(),
+          };
+        } catch (e) {
+          return {'error': 'calendar unavailable on this device'};
+        }
+      case 'search_contacts':
+        final query = (args['query'] ?? '').toString().trim().toLowerCase();
+        if (query.isEmpty) return {'error': 'empty query'};
+        try {
+          final status = await contacts.FlutterContacts.permissions
+              .request(contacts.PermissionType.read);
+          if (status != contacts.PermissionStatus.granted &&
+              status != contacts.PermissionStatus.limited) {
+            return {'error': 'contacts permission denied'};
+          }
+          final all = await contacts.FlutterContacts.getAll(
+            properties: {contacts.ContactProperty.phone},
+          );
+          final matches = all
+              .where(
+                (c) =>
+                    (c.displayName ?? '').toLowerCase().contains(query),
+              )
+              .take(5)
+              .map(
+                (c) => {
+                  'name': c.displayName ?? '',
+                  'phones':
+                      c.phones.map((p) => p.number).take(2).toList(),
+                },
+              )
+              .toList();
+          if (matches.isEmpty) return {'error': 'no contacts match "$query"'};
+          return {'contacts': matches};
+        } catch (e) {
+          return {'error': 'contacts unavailable on this device'};
+        }
       default:
         return {'error': 'unknown tool: $name'};
     }

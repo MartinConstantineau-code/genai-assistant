@@ -99,9 +99,9 @@ class ChatController extends ChangeNotifier {
     HistoryStore.instance.touchConversation(conversationId);
   }
 
-  Future<void> send(String prompt, {String? imagePath}) async {
+  Future<bool> send(String prompt, {String? imagePath}) async {
     final trimmed = prompt.trim();
-    if ((trimmed.isEmpty && imagePath == null) || generating) return;
+    if ((trimmed.isEmpty && imagePath == null) || generating) return false;
 
     error = null;
     generating = true;
@@ -127,6 +127,7 @@ class ChatController extends ChangeNotifier {
       conversations = await HistoryStore.instance.loadConversations();
     }
     await _generateFor(trimmed, imagePath);
+    return true;
   }
 
   /// Run one assistant turn for [trimmed]: appends the streaming placeholder,

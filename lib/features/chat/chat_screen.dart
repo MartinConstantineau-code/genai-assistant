@@ -58,6 +58,7 @@ class _ChatScreenState extends State<ChatScreen> {
   void _send() async {
     final text = _input.text;
     final image = _pendingImage;
+    if (widget.controller.generating) return; // keep input for later
     _input.clear();
     setState(() => _pendingImage = null);
     String? imagePath;
