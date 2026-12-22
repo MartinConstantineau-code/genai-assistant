@@ -1,7 +1,15 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import '../memory/memories_screen.dart';
+
 import '../../core/imagegen/image_gen_service.dart';
+import '../../core/memory/memory_service.dart';
+import '../chat/history_store.dart';
+import '../memory/memories_screen.dart';
 
 import '../models/model_manager_screen.dart';
 
@@ -204,9 +212,48 @@ class _SettingsScreenState extends State<SettingsScreen> {
               );
             },
           ),
+          const SizedBox(height: 16),
+          Text('Data', style: Theme.of(context).textTheme.titleSmall),
+          ListTile(
+            leading: const Icon(Icons.file_upload_outlined),
+            title: const Text('Export all data'),
+            subtitle: const Text('Every conversation + Nova\'s memories as JSON'),
+            contentPadding: EdgeInsets.zero,
+            onTap: () => _exportAll(context),
+          ),
         ],
       ),
     );
+  }
+
+  /// Full-fidelity JSON export: every conversation with all messages
+  /// plus Nova's remembered facts. Shared through the system sheet so
+  /// the user picks where it goes (Drive, email, files…).
+  Future<void> _exportAll(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final conversations = await HistoryStore.instance.exportAll();
+      final memories = await MemoryService.all();
+      final payload = {
+        'app': 'Nova',
+        'exported_at': DateTime.now().toIso8601String(),
+        'memories': memories,
+        'conversations': conversations,
+      };
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/nova_export.json');
+      await file.writeAsString(
+        const JsonEncoder.withIndent('  ').convert(payload),
+      );
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          subject: 'Nova data export',
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Export failed: $e')));
+    }
   }
 }
 

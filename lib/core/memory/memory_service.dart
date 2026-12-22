@@ -23,8 +23,15 @@ class MemoryService {
   static void resetCacheForTest() => _cache = null;
 
   static Future<void> _load() async {
-    final prefs = await SharedPreferences.getInstance();
-    _cache = prefs.getStringList(_key) ?? [];
+    if (_cache != null) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      _cache = prefs.getStringList(_key) ?? [];
+    } catch (_) {
+      // Plugin unavailable (tests, unsupported platforms) — memory
+      // degrades to empty rather than breaking chat.
+      _cache = [];
+    }
   }
 
   static Future<String> remember(String fact) async {
@@ -38,8 +45,7 @@ class MemoryService {
       return 'memory full (50 facts) — forget something first';
     }
     _cache!.add(trimmed);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_key, _cache!);
+    await _persist();
     return 'remembered';
   }
 
@@ -51,8 +57,7 @@ class MemoryService {
     _cache!.removeWhere((m) => m.toLowerCase().contains(q));
     final removed = before - _cache!.length;
     if (removed == 0) return 'no memory matches "$query"';
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_key, _cache!);
+    await _persist();
     return 'forgot $removed memor${removed == 1 ? 'y' : 'ies'}';
   }
 
@@ -60,14 +65,22 @@ class MemoryService {
     await _load();
     if (index < 0 || index >= _cache!.length) return;
     _cache!.removeAt(index);
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setStringList(_key, _cache!);
+    await _persist();
   }
 
   static Future<void> clear() async {
     _cache = [];
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.remove(_key);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_key);
+    } catch (_) {}
+  }
+
+  static Future<void> _persist() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_key, _cache!);
+    } catch (_) {}
   }
 
   /// Formatted block for prompt injection, or empty when nothing is known.

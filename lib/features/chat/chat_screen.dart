@@ -11,6 +11,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
+
+import '../search/search_screen.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../models/message.dart';
@@ -90,6 +92,20 @@ class _ChatScreenState extends State<ChatScreen> {
               Text(widget.controller.conversationTitle),
         ),
         actions: [
+          IconButton(
+            icon: const Icon(Icons.search),
+            tooltip: 'Search conversations',
+            onPressed: () async {
+              final id = await Navigator.of(context).push<String>(
+                MaterialPageRoute<String>(
+                  builder: (_) => const SearchScreen(),
+                ),
+              );
+              if (id != null && id.isNotEmpty) {
+                await widget.controller.switchTo(id);
+              }
+            },
+          ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.more_vert),
             onSelected: (v) {

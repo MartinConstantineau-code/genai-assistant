@@ -170,11 +170,96 @@ class HistoryStore {
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
+  /// Case-insensitive substring search across every conversation's
+  /// messages, newest first. LIKE escaping: the query is user input, so
+  /// % and _ are neutralised.
+  Future<List<SearchHit>> search(String query) async {
+    final db = await _open();
+    final q = query.trim();
+    if (db == null || q.isEmpty) return [];
+    final escaped = q
+        .replaceAll('\\', '\\\\')
+        .replaceAll('%', '\\%')
+        .replaceAll('_', '\\_');
+    final rows = await db.rawQuery(
+      'SELECT m.conversation_id, c.title, m.text, m.created_at '
+      'FROM $_messages m LEFT JOIN $_conversations c '
+      'ON c.id = m.conversation_id '
+      "WHERE m.text LIKE ? ESCAPE '\\' "
+      'ORDER BY m.created_at DESC LIMIT 50',
+      ['%$escaped%'],
+    );
+    return [
+      for (final r in rows)
+        SearchHit(
+          conversationId: (r['conversation_id'] ?? '').toString(),
+          conversationTitle:
+              (r['title'] ?? 'Conversation').toString().isEmpty
+                  ? 'Conversation'
+                  : (r['title'] ?? 'Conversation').toString(),
+          snippet: (r['text'] ?? '').toString(),
+          createdAt: DateTime.fromMillisecondsSinceEpoch(
+            (r['created_at'] as num?)?.toInt() ?? 0,
+          ),
+        ),
+    ];
+  }
+
+  /// Every conversation with all of its messages, as plain JSON-able
+  /// maps — the full-history export.
+  Future<List<Map<String, dynamic>>> exportAll() async {
+    final db = await _open();
+    if (db == null) return [];
+    final convos = await db.query(
+      _conversations,
+      orderBy: 'updated_at DESC',
+    );
+    return [
+      for (final c in convos)
+        {
+          'id': c['id'],
+          'title': c['title'],
+          'created_at': c['created_at'],
+          'updated_at': c['updated_at'],
+          'messages': [
+            for (final m in await db.query(
+              _messages,
+              where: 'conversation_id = ?',
+              whereArgs: [c['id']],
+              orderBy: 'seq',
+            ))
+              {
+                'role': m['role'],
+                'text': m['text'],
+                'created_at': m['created_at'],
+                'image_path': m['image_path'],
+                'sources': m['sources'],
+              },
+          ],
+        },
+    ];
+  }
+
   Future<void> delete(String id) async {
     final db = await _open();
     if (db == null) return;
     await db.delete(_messages, where: 'id = ?', whereArgs: [id]);
   }
+}
+
+/// One search hit: which conversation, and the matching message snippet.
+class SearchHit {
+  SearchHit({
+    required this.conversationId,
+    required this.conversationTitle,
+    required this.snippet,
+    required this.createdAt,
+  });
+
+  final String conversationId;
+  final String conversationTitle;
+  final String snippet;
+  final DateTime createdAt;
 }
 
 class ConversationMeta {
