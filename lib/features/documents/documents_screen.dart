@@ -35,7 +35,7 @@ class _DocumentsScreenState extends State<DocumentsScreen> {
   Future<void> _import() async {
     final picked = await FilePicker.platform.pickFiles(
       type: FileType.custom,
-      allowedExtensions: ['pdf', 'txt', 'md'],
+      allowedExtensions: ['pdf', 'txt', 'md', 'docx', 'epub'],
     );
     final path = picked?.files.single.path;
     if (path == null) return;

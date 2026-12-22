@@ -281,6 +281,18 @@ class _MessageBubble extends StatelessWidget {
             Text(
               message.isStreaming && message.text.isEmpty ? '…' : message.text,
             ),
+          if (!isUser && message.sources.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Sources: ${message.sources.join(', ')}',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontStyle: FontStyle.italic,
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
         ],
       ),
     );

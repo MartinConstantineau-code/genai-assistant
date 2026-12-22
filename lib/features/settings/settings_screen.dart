@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../models/model_manager_screen.dart';
+
 import 'settings_controller.dart';
 
 const _modelPresets = <(String, String)>[
@@ -160,6 +162,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           const SizedBox(height: 24),
           FilledButton(onPressed: _save, child: const Text('Save')),
+          const SizedBox(height: 12),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.storage),
+            title: const Text('Manage downloaded models'),
+            subtitle: const Text('See sizes, free up storage'),
+            trailing: const Icon(Icons.chevron_right),
+            contentPadding: EdgeInsets.zero,
+            onTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const ModelManagerScreen(),
+                ),
+              );
+            },
+          ),
         ],
       ),
     );

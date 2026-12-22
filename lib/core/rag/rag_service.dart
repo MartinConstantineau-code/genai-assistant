@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:archive/archive.dart';
 
 /// On-device retrieval-augmented generation: imported documents are chunked,
 /// embedded with a local GGUF embedding model (llama.cpp — free, token-free,
@@ -87,9 +88,11 @@ class RagService {
     } catch (_) {}
   }
 
-  /// Extract text from a PDF, markdown or plain-text file.
+  /// Extract text from PDF, docx, epub, markdown or plain-text files.
   Future<String> extractText(String path) async {
     final lower = path.toLowerCase();
+    if (lower.endsWith('.docx')) return _extractDocx(path);
+    if (lower.endsWith('.epub')) return _extractEpub(path);
     if (lower.endsWith('.pdf')) {
       final doc = await PdfDocument.openFile(path);
       try {
@@ -105,6 +108,49 @@ class RagService {
     }
     return File(path).readAsString();
   }
+
+  /// docx is a zip of XML; the body text lives in word/document.xml runs.
+  static String _extractDocx(String path) {
+    final zip = ZipDecoder().decodeBytes(File(path).readAsBytesSync());
+    final entry = zip.files.firstWhere(
+      (f) => f.name == 'word/document.xml',
+      orElse: () => throw const FormatException('not a docx'),
+    );
+    final xml = utf8.decode(entry.content as List<int>, allowMalformed: true);
+    return _xmlText(xml);
+  }
+
+  /// epub is a zip of XHTML chapters; concatenate their text in order.
+  static String _extractEpub(String path) {
+    final zip = ZipDecoder().decodeBytes(File(path).readAsBytesSync());
+    final buf = StringBuffer();
+    final chapters = zip.files
+        .where((f) =>
+            f.isFile &&
+            (f.name.endsWith('.xhtml') ||
+                f.name.endsWith('.html') ||
+                f.name.endsWith('.htm')))
+        .toList()
+      ..sort((a, b) => a.name.compareTo(b.name));
+    for (final chapter in chapters) {
+      buf.writeln(
+        _xmlText(utf8.decode(chapter.content as List<int>, allowMalformed: true)),
+      );
+    }
+    return buf.toString();
+  }
+
+  static String _xmlText(String xml) => xml
+      .replaceAll(RegExp(r'<w:p[ >]'), '\n<w:p ') // docx paragraph breaks
+      .replaceAll(RegExp(r'<br[^>]*>'), '\n')
+      .replaceAll(RegExp(r'</p>'), '\n')
+      .replaceAll(RegExp(r'<[^>]+>'), '')
+      .replaceAll('&amp;', '&')
+      .replaceAll('&lt;', '<')
+      .replaceAll('&gt;', '>')
+      .replaceAll('&quot;', '"')
+      .replaceAll('&#39;', "'")
+      .replaceAll(RegExp(r'\n\s*\n+'), '\n\n');
 
   static List<String> chunk(String text) {
     final normalized = text.replaceAll(RegExp(r'\s+'), ' ').trim();
@@ -165,8 +211,9 @@ class RagService {
     await index.flush();
   }
 
-  /// Retrieve the most relevant chunks for a user query.
-  Future<List<String>> retrieve(String query, {int topK = 3}) async {
+  /// Retrieve the most relevant chunks for a user query, with source
+  /// document names for citation.
+  Future<List<RagHit>> retrieve(String query, {int topK = 3}) async {
     final index = _index;
     if (index == null) return [];
     try {
@@ -174,9 +221,21 @@ class RagService {
         query: EmbeddingInput.text(query),
         topK: topK,
       );
-      return [for (final h in hits) h.content];
+      return [
+        for (final h in hits)
+          RagHit(content: h.content, document: _docOf(h.metadata)),
+      ];
     } catch (_) {
       return []; // retrieval failure must never break chat
+    }
+  }
+
+  static String _docOf(String? metadata) {
+    try {
+      final meta = jsonDecode(metadata ?? '{}') as Map<String, dynamic>;
+      return (meta['doc'] ?? '').toString();
+    } catch (_) {
+      return '';
     }
   }
 
@@ -184,4 +243,12 @@ class RagService {
     await _index?.dispose();
     _index = null;
   }
+}
+
+/// One retrieved chunk with its source document.
+class RagHit {
+  const RagHit({required this.content, required this.document});
+
+  final String content;
+  final String document;
 }

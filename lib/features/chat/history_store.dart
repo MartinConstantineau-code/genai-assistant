@@ -23,7 +23,7 @@ class HistoryStore {
     try {
       return _db = await openDatabase(
         p.join(await getDatabasesPath(), 'chat_history.db'),
-        version: 3,
+        version: 4,
         onCreate: (db, _) async {
           await db.execute(
             'CREATE TABLE $_conversations('
@@ -33,7 +33,7 @@ class HistoryStore {
           await db.execute(
             'CREATE TABLE $_messages('
             'id TEXT PRIMARY KEY, conversation_id TEXT, role TEXT, text TEXT, '
-            'created_at INTEGER, seq INTEGER, image_path TEXT)',
+            'created_at INTEGER, seq INTEGER, image_path TEXT, sources TEXT)',
           );
         },
         onUpgrade: (db, oldV, newV) async {
@@ -68,6 +68,11 @@ class HistoryStore {
               'updated_at': now,
             });
             await db.update(_messages, {'conversation_id': legacyId});
+          }
+          if (oldV < 4) {
+            await db.execute(
+              'ALTER TABLE $_messages ADD COLUMN sources TEXT',
+            );
           }
         },
       );
@@ -142,6 +147,10 @@ class HistoryStore {
             r['created_at'] as int,
           ),
           imagePath: r['image_path'] as String?,
+          sources: (r['sources'] as String? ?? '')
+              .split('\n')
+              .where((s) => s.isNotEmpty)
+              .toList(),
         ),
     ];
   }
@@ -157,6 +166,7 @@ class HistoryStore {
       'created_at': m.createdAt.millisecondsSinceEpoch,
       'seq': seq,
       'image_path': m.imagePath,
+      'sources': m.sources.join('\n'),
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 

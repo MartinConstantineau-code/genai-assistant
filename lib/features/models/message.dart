@@ -8,6 +8,7 @@ class ChatMessage {
     required this.createdAt,
     this.isStreaming = false,
     this.imagePath,
+    this.sources = const [],
   });
 
   final String id;
@@ -17,11 +18,21 @@ class ChatMessage {
   final bool isStreaming;
   final String? imagePath;
 
-  ChatMessage copyWith({String? text, bool? isStreaming}) => ChatMessage(
-    id: id,
-    role: role,
-    text: text ?? this.text,
-    createdAt: createdAt,
-    isStreaming: isStreaming ?? this.isStreaming,
-  );
+  /// Document names whose excerpts informed this answer (RAG citations).
+  final List<String> sources;
+
+  ChatMessage copyWith({
+    String? text,
+    bool? isStreaming,
+    List<String>? sources,
+  }) =>
+      ChatMessage(
+        id: id,
+        role: role,
+        text: text ?? this.text,
+        createdAt: createdAt,
+        isStreaming: isStreaming ?? this.isStreaming,
+        imagePath: imagePath,
+        sources: sources ?? this.sources,
+      );
 }

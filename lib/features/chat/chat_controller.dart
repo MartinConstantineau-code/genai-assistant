@@ -139,24 +139,43 @@ class ChatController extends ChangeNotifier {
     // RAG: ground the reply in imported documents when relevant chunks exist.
     // The user-visible message stays clean; the model sees context + question.
     var effectivePrompt = trimmed;
+    var sources = <String>[];
     if (RagService.instance.isReady) {
-      final chunks = await RagService.instance.retrieve(trimmed);
-      if (chunks.isNotEmpty) {
-        effectivePrompt = 'Use the following document excerpts to answer.\n\n'
-            '---\n${chunks.join('\n---\n')}\n---\n\n'
+      final hits = await RagService.instance.retrieve(trimmed);
+      if (hits.isNotEmpty) {
+        sources = {
+          for (final h in hits)
+            if (h.document.isNotEmpty) h.document,
+        }.toList(growable: false);
+        final excerpts = [
+          for (final h in hits)
+            h.document.isNotEmpty
+                ? '[From ${h.document}]\n${h.content}'
+                : h.content,
+        ];
+        effectivePrompt =
+            'Use the following document excerpts to answer, and mention '
+            'which document the information comes from.\n\n'
+            '---\n${excerpts.join('\n---\n')}\n---\n\n'
             'Question: $trimmed';
       }
     }
 
     if (!await _inference.isReady()) {
+      // Progress events can outlive initialization (the download stream
+      // delivers trailing updates after install() has returned) — without
+      // this guard the banner sticks at 100% for the rest of the session.
+      var initializing = true;
       try {
         await _inference.initialize(
           onProgress: (p) {
+            if (!initializing) return;
             downloadProgress = p;
             notifyListeners();
           },
         );
       } catch (e) {
+        initializing = false;
         error = 'Backend setup failed: $e';
         messages.removeWhere((m) => m.id == pending.id);
         HistoryStore.instance.delete(pending.id);
@@ -165,6 +184,7 @@ class ChatController extends ChangeNotifier {
         notifyListeners();
         return;
       }
+      initializing = false;
     }
     downloadProgress = null;
 
@@ -190,7 +210,8 @@ class ChatController extends ChangeNotifier {
     } finally {
       final i = messages.indexWhere((m) => m.id == pending.id);
       if (i >= 0) {
-        messages[i] = messages[i].copyWith(isStreaming: false);
+        messages[i] = messages[i]
+            .copyWith(isStreaming: false, sources: sources);
         _persist(messages[i]);
         if (messages[i].text.isNotEmpty) {
           onReplyComplete?.call(messages[i].text);

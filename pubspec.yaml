@@ -43,6 +43,7 @@ dependencies:
   pdfrx: ^3.8.1
   file_picker: ^10.3.7
   flutter_markdown_plus: ^1.1.0
+  archive: ^4.7.1
   http: ^1.7.0
   flutter_local_notifications: ^23.2.0
   battery_plus: ^7.1.2
