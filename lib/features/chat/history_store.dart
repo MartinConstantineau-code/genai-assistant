@@ -23,18 +23,20 @@ class HistoryStore {
     try {
       return _db = await openDatabase(
         p.join(await getDatabasesPath(), 'chat_history.db'),
-        version: 6,
+        version: 7,
         onCreate: (db, _) async {
           await db.execute(
             'CREATE TABLE $_conversations('
             'id TEXT PRIMARY KEY, title TEXT, '
             'created_at INTEGER, updated_at INTEGER, '
-            'pinned INTEGER DEFAULT 0, folder TEXT)',
+            'pinned INTEGER DEFAULT 0, folder TEXT, instructions TEXT)',
           );
           await db.execute(
             'CREATE TABLE $_messages('
             'id TEXT PRIMARY KEY, conversation_id TEXT, role TEXT, text TEXT, '
-            'created_at INTEGER, seq INTEGER, image_path TEXT, sources TEXT)',
+            'created_at INTEGER, seq INTEGER, image_path TEXT, sources TEXT, '
+            'starred INTEGER DEFAULT 0, attachment_path TEXT, '
+            'attachment_name TEXT, attachment_type TEXT)',
           );
         },
         onUpgrade: (db, oldV, newV) async {
@@ -94,6 +96,19 @@ class HistoryStore {
               } catch (_) {} // column already present
             }
           }
+          if (oldV < 7) {
+            for (final col in [
+              'ALTER TABLE $_messages ADD COLUMN starred INTEGER DEFAULT 0',
+              'ALTER TABLE $_messages ADD COLUMN attachment_path TEXT',
+              'ALTER TABLE $_messages ADD COLUMN attachment_name TEXT',
+              'ALTER TABLE $_messages ADD COLUMN attachment_type TEXT',
+              'ALTER TABLE $_conversations ADD COLUMN instructions TEXT',
+            ]) {
+              try {
+                await db.execute(col);
+              } catch (_) {} // column already present
+            }
+          }
         },
       );
     } catch (_) {
@@ -119,6 +134,7 @@ class HistoryStore {
           ),
           pinned: (r['pinned'] as int? ?? 0) == 1,
           folder: r['folder'] as String?,
+          instructions: r['instructions'] as String?,
         ),
     ];
   }
@@ -209,6 +225,10 @@ class HistoryStore {
               .split('\n')
               .where((s) => s.isNotEmpty)
               .toList(),
+          starred: (r['starred'] as int? ?? 0) == 1,
+          attachmentPath: r['attachment_path'] as String?,
+          attachmentName: r['attachment_name'] as String?,
+          attachmentType: r['attachment_type'] as String?,
         ),
     ];
   }
@@ -225,6 +245,10 @@ class HistoryStore {
       'seq': seq,
       'image_path': m.imagePath,
       'sources': m.sources.join('\n'),
+      'starred': m.starred ? 1 : 0,
+      'attachment_path': m.attachmentPath,
+      'attachment_name': m.attachmentName,
+      'attachment_type': m.attachmentType,
     }, conflictAlgorithm: ConflictAlgorithm.replace);
   }
 
@@ -351,6 +375,85 @@ class HistoryStore {
     if (db == null) return;
     await db.delete(_messages, where: 'id = ?', whereArgs: [id]);
   }
+
+  Future<void> setStarred(String messageId, bool starred) async {
+    final db = await _open();
+    if (db == null) return;
+    await db.update(
+      _messages,
+      {'starred': starred ? 1 : 0},
+      where: 'id = ?',
+      whereArgs: [messageId],
+    );
+  }
+
+  /// All starred messages across conversations, newest first.
+  Future<List<StarredHit>> loadStarred() async {
+    final db = await _open();
+    if (db == null) return [];
+    final rows = await db.rawQuery(
+      'SELECT m.id, m.conversation_id, c.title, m.role, m.text, m.created_at '
+      'FROM $_messages m LEFT JOIN $_conversations c '
+      'ON c.id = m.conversation_id '
+      'WHERE m.starred = 1 ORDER BY m.created_at DESC LIMIT 200',
+    );
+    return [
+      for (final r in rows)
+        StarredHit(
+          messageId: (r['id'] ?? '').toString(),
+          conversationId: (r['conversation_id'] ?? '').toString(),
+          conversationTitle: (r['title'] ?? 'Conversation').toString(),
+          role: (r['role'] ?? '').toString(),
+          text: (r['text'] ?? '').toString(),
+          createdAt: DateTime.fromMillisecondsSinceEpoch(
+            (r['created_at'] as num?)?.toInt() ?? 0,
+          ),
+        ),
+    ];
+  }
+
+  Future<void> setInstructions(String conversationId, String? text) async {
+    final db = await _open();
+    if (db == null) return;
+    await db.update(
+      _conversations,
+      {'instructions': text},
+      where: 'id = ?',
+      whereArgs: [conversationId],
+    );
+  }
+
+  Future<String?> instructionsFor(String conversationId) async {
+    final db = await _open();
+    if (db == null) return null;
+    final rows = await db.query(
+      _conversations,
+      columns: ['instructions'],
+      where: 'id = ?',
+      whereArgs: [conversationId],
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['instructions'] as String?;
+  }
+}
+
+/// One starred message with its conversation context.
+class StarredHit {
+  StarredHit({
+    required this.messageId,
+    required this.conversationId,
+    required this.conversationTitle,
+    required this.role,
+    required this.text,
+    required this.createdAt,
+  });
+
+  final String messageId;
+  final String conversationId;
+  final String conversationTitle;
+  final String role;
+  final String text;
+  final DateTime createdAt;
 }
 
 /// One search hit: which conversation, and the matching message snippet.
@@ -375,6 +478,7 @@ class ConversationMeta {
     required this.updatedAt,
     this.pinned = false,
     this.folder,
+    this.instructions,
   });
 
   final String id;
@@ -382,4 +486,7 @@ class ConversationMeta {
   final DateTime updatedAt;
   final bool pinned;
   final String? folder;
+
+  /// Per-conversation custom instructions injected into every prompt.
+  final String? instructions;
 }

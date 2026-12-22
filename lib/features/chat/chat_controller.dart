@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import '../../core/imagegen/image_gen_service.dart';
@@ -167,9 +168,44 @@ class ChatController extends ChangeNotifier {
     HistoryStore.instance.touchConversation(conversationId);
   }
 
-  Future<bool> send(String prompt, {String? imagePath}) async {
+  /// Remember the last prompts for the composer's history picker —
+  /// JSON string, never setStringList (SingletonList corruption).
+  static const promptHistoryKey = 'nova_prompt_history';
+
+  static Future<void> _trackPrompt(String prompt) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(promptHistoryKey) ?? '[]';
+      final list = (jsonDecode(raw) as List).cast<String>();
+      list.remove(prompt);
+      list.insert(0, prompt);
+      if (list.length > 30) list.removeRange(30, list.length);
+      await prefs.setString(promptHistoryKey, jsonEncode(list));
+    } catch (_) {}
+  }
+
+  static Future<List<String>> promptHistory() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(promptHistoryKey) ?? '[]';
+      return (jsonDecode(raw) as List).cast<String>();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<bool> send(
+    String prompt, {
+    String? imagePath,
+    String? attachmentPath,
+    String? attachmentName,
+    String? attachmentType,
+  }) async {
     final trimmed = prompt.trim();
-    if ((trimmed.isEmpty && imagePath == null) || generating) return false;
+    if ((trimmed.isEmpty && imagePath == null && attachmentPath == null) ||
+        generating) {
+      return false;
+    }
 
     error = null;
     generating = true;
@@ -180,10 +216,14 @@ class ChatController extends ChangeNotifier {
         text: trimmed,
         createdAt: DateTime.now(),
         imagePath: imagePath,
+        attachmentPath: attachmentPath,
+        attachmentName: attachmentName,
+        attachmentType: attachmentType,
       ),
     );
     _persist(messages[messages.length - 1]);
     UsageStats.trackMessageSent();
+    if (trimmed.isNotEmpty) _trackPrompt(trimmed);
     const genericTitles = {'New conversation', 'Conversation'};
     if (genericTitles.contains(conversationTitle) && trimmed.isNotEmpty) {
       conversationTitle = trimmed.length > 40
@@ -195,7 +235,24 @@ class ChatController extends ChangeNotifier {
       );
       conversations = await HistoryStore.instance.loadConversations();
     }
-    await _generateFor(trimmed, imagePath);
+    // Text-file attachments ride along as hidden context: the model
+    // sees the file content, the user bubble stays clean.
+    String? attachmentContext;
+    if (attachmentType == 'file' && attachmentPath != null) {
+      try {
+        var content = await File(attachmentPath).readAsString();
+        if (content.length > 4000) {
+          content = '${content.substring(0, 4000)}\n[…truncated]';
+        }
+        attachmentContext = content;
+      } catch (_) {}
+    }
+    await _generateFor(
+      trimmed,
+      imagePath,
+      attachmentContext: attachmentContext,
+      attachmentName: attachmentName,
+    );
     return true;
   }
 
@@ -206,6 +263,8 @@ class ChatController extends ChangeNotifier {
     String trimmed,
     String? imagePath, {
     bool useRag = true,
+    String? attachmentContext,
+    String? attachmentName,
   }) async {
     generating = true;
     final genStart = DateTime.now();
@@ -247,6 +306,25 @@ class ChatController extends ChangeNotifier {
     final memoryBlock = await MemoryService.promptBlock();
     if (memoryBlock.isNotEmpty) {
       effectivePrompt = '$memoryBlock$effectivePrompt';
+    }
+
+    // Per-conversation custom instructions apply to every turn.
+    try {
+      final instructions =
+          await HistoryStore.instance.instructionsFor(conversationId);
+      if ((instructions ?? '').trim().isNotEmpty) {
+        effectivePrompt = '[Instructions for this conversation: '
+            '${instructions!.trim()}]\n\n$effectivePrompt';
+      }
+    } catch (_) {}
+
+    if (attachmentContext != null) {
+      final label = (attachmentName ?? 'file').trim();
+      effectivePrompt = 'The user attached a file "$label" with this '
+          'content:\n---\n$attachmentContext\n---\n\n$effectivePrompt';
+      if (trimmed.isEmpty) {
+        effectivePrompt = '${effectivePrompt}Summarize this file briefly.';
+      }
     }
 
     if (_warmUpFuture != null && !await _inference.isReady()) {
@@ -449,6 +527,23 @@ class ChatController extends ChangeNotifier {
       }
     }
     return buf.toString();
+  }
+
+  Future<void> toggleStar(String messageId) async {
+    final i = messages.indexWhere((m) => m.id == messageId);
+    if (i < 0) return;
+    final next = !messages[i].starred;
+    messages[i] = messages[i].copyWith(starred: next);
+    await HistoryStore.instance.setStarred(messageId, next);
+    notifyListeners();
+  }
+
+  /// Per-conversation custom instructions; null/empty clears them.
+  Future<void> setInstructions(String? text) async {
+    final v = (text ?? '').trim().isEmpty ? null : text!.trim();
+    await HistoryStore.instance.setInstructions(conversationId, v);
+    conversations = await HistoryStore.instance.loadConversations();
+    notifyListeners();
   }
 
   void dismissError() {

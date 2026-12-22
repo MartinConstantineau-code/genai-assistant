@@ -189,6 +189,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
           const SizedBox(height: 12),
           const Divider(),
           const SizedBox(height: 16),
+          Text(
+            'Nova personality',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const _PersonalityEditor(),
+          const SizedBox(height: 8),
           Text('Voice', style: Theme.of(context).textTheme.titleSmall),
           _WakeWordSwitch(),
           const SizedBox(height: 8),
@@ -1228,6 +1234,97 @@ class _HomeAddressTileState extends State<_HomeAddressTile> {
         final prefs = await SharedPreferences.getInstance();
         await prefs.setString(NovaTools.homeAddressKey, v.trim());
       },
+    );
+  }
+}
+
+/// Name + tone for the assistant. Both feed the system instruction,
+/// which the engine pins when a chat opens — so changes apply to the
+/// next conversation, not retroactively.
+class _PersonalityEditor extends StatefulWidget {
+  const _PersonalityEditor();
+
+  @override
+  State<_PersonalityEditor> createState() => _PersonalityEditorState();
+}
+
+class _PersonalityEditorState extends State<_PersonalityEditor> {
+  final _name = TextEditingController();
+  String _tone = 'friendly';
+
+  static const _toneLabels = {
+    'concise': 'Concise',
+    'friendly': 'Friendly',
+    'formal': 'Formal',
+  };
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      if (!mounted) return;
+      setState(() {
+        _name.text = prefs.getString('nova_assistant_name') ?? '';
+        _tone = prefs.getString('nova_tone') ?? 'friendly';
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _saveName() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('nova_assistant_name', _name.text.trim());
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Applies to new conversations')),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _name,
+          decoration: const InputDecoration(
+            labelText: 'Assistant name (default: Nova)',
+            hintText: 'Nova',
+            border: OutlineInputBorder(),
+            isDense: true,
+          ),
+          onSubmitted: (_) => _saveName(),
+          onEditingComplete: _saveName,
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          children: [
+            for (final e in _toneLabels.entries)
+              ChoiceChip(
+                label: Text(e.value),
+                selected: _tone == e.key,
+                onSelected: (_) async {
+                  setState(() => _tone = e.key);
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setString('nova_tone', e.key);
+                },
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'The name also becomes the wake word. '
+          'Personality applies to new conversations.',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
     );
   }
 }

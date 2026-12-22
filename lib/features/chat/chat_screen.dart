@@ -5,8 +5,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/imagegen/image_gen_service.dart';
 import '../../core/quickreplies/quick_replies.dart';
 
+import 'package:audioplayers/audioplayers.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
 import '../../core/tts/tts_service.dart';
 
@@ -17,6 +20,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../media/media_screen.dart';
 import '../notifications/notification_inbox_screen.dart';
+import '../starred/starred_screen.dart';
 import 'history_store.dart';
 import '../search/search_screen.dart';
 
@@ -50,13 +54,213 @@ class _ChatScreenState extends State<ChatScreen> {
   final _picker = ImagePicker();
   XFile? _pendingImage;
 
-  Future<void> _pickImage() async {
+  /// Non-image attachment waiting to be sent: voice note or text file.
+  String? _pendingAttachmentPath;
+  String? _pendingAttachmentName;
+  String? _pendingAttachmentType;
+
+  Future<void> _pickImage(ImageSource source) async {
     final picked = await _picker.pickImage(
-      source: ImageSource.gallery,
+      source: source,
       maxWidth: 1024,
       maxHeight: 1024,
     );
     if (picked != null) setState(() => _pendingImage = picked);
+  }
+
+  Future<void> _pickTextFile() async {
+    final result = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['txt', 'md', 'csv', 'json', 'log'],
+    );
+    final path = result?.files.single.path;
+    if (path == null) return;
+    // Copy into app storage — the original may disappear.
+    final dir = await getApplicationDocumentsDirectory();
+    final files = Directory('${dir.path}/attachments')..createSync();
+    final name = result!.files.single.name;
+    final dest =
+        '${files.path}/file_${DateTime.now().millisecondsSinceEpoch}_$name';
+    await File(path).copy(dest);
+    setState(() {
+      _pendingAttachmentPath = dest;
+      _pendingAttachmentName = name;
+      _pendingAttachmentType = 'file';
+    });
+  }
+
+  Future<void> _recordVoiceNote() async {
+    final recorder = AudioRecorder();
+    if (!await recorder.hasPermission()) {
+      await recorder.dispose();
+      return;
+    }
+    final dir = await getApplicationDocumentsDirectory();
+    final notes = Directory('${dir.path}/voicenotes')..createSync();
+    final path =
+        '${notes.path}/note_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    await recorder.start(const RecordConfig(), path: path);
+    if (!mounted) {
+      await recorder.dispose();
+      return;
+    }
+    final stop = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Recording voice note'),
+        content: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.mic, color: Colors.red),
+            SizedBox(width: 8),
+            Text('Recording…'),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Discard'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Done'),
+          ),
+        ],
+      ),
+    );
+    await recorder.stop();
+    await recorder.dispose();
+    if (stop == true) {
+      setState(() {
+        _pendingAttachmentPath = path;
+        _pendingAttachmentName = 'Voice note';
+        _pendingAttachmentType = 'voice';
+      });
+    } else {
+      try {
+        File(path).deleteSync();
+      } catch (_) {}
+    }
+  }
+
+  void _showAttachSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('Photo from gallery'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _pickImage(ImageSource.gallery);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('Take a photo'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _pickImage(ImageSource.camera);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.mic_outlined),
+              title: const Text('Voice note'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _recordVoiceNote();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.description_outlined),
+              title: const Text('Text file'),
+              subtitle: const Text('txt, md, csv, json — Nova reads it'),
+              onTap: () {
+                Navigator.pop(sheetContext);
+                _pickTextFile();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showPromptHistory() async {
+    final prompts = await ChatController.promptHistory();
+    if (!mounted || prompts.isEmpty) return;
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(12),
+              child: Text(
+                'Recent prompts',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+            for (final p in prompts)
+              ListTile(
+                dense: true,
+                leading: const Icon(Icons.history, size: 18),
+                title: Text(p, maxLines: 2, overflow: TextOverflow.ellipsis),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  _input.text = p;
+                  _input.selection = TextSelection.collapsed(
+                    offset: p.length,
+                  );
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _editInstructions() async {
+    final c = widget.controller;
+    final current = c.conversations
+        .where((x) => x.id == c.conversationId)
+        .map((x) => x.instructions ?? '')
+        .firstOrNull ??
+        '';
+    final ctrl = TextEditingController(text: current);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Instructions for this chat'),
+        content: TextField(
+          controller: ctrl,
+          maxLines: 4,
+          decoration: const InputDecoration(
+            hintText: 'e.g. Always answer in French, keep it short',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      await c.setInstructions(ctrl.text);
+    }
+    ctrl.dispose();
   }
 
   @override
@@ -82,7 +286,21 @@ class _ChatScreenState extends State<ChatScreen> {
           '${images.path}/img_${DateTime.now().millisecondsSinceEpoch}.jpg';
       await File(image.path).copy(imagePath);
     }
-    widget.controller.send(text, imagePath: imagePath);
+    final attachmentPath = _pendingAttachmentPath;
+    final attachmentName = _pendingAttachmentName;
+    final attachmentType = _pendingAttachmentType;
+    setState(() {
+      _pendingAttachmentPath = null;
+      _pendingAttachmentName = null;
+      _pendingAttachmentType = null;
+    });
+    widget.controller.send(
+      text,
+      imagePath: imagePath,
+      attachmentPath: attachmentPath,
+      attachmentName: attachmentName,
+      attachmentType: attachmentType,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.jumpTo(_scroll.position.maxScrollExtent);
@@ -292,6 +510,19 @@ class _ChatScreenState extends State<ChatScreen> {
                 },
               ),
               ListTile(
+                leading: const Icon(Icons.star_outline),
+                title: const Text('Starred'),
+                onTap: () {
+                  if (inDrawer) Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) =>
+                          StarredScreen(controller: widget.controller),
+                    ),
+                  );
+                },
+              ),
+              ListTile(
                 leading: const Icon(Icons.photo_library_outlined),
                 title: const Text('Media'),
                 onTap: () {
@@ -378,6 +609,8 @@ class _ChatScreenState extends State<ChatScreen> {
                         ),
                       ),
                     );
+                  } else if (v == 'instructions') {
+                    _editInstructions();
                   }
                 },
                 itemBuilder: (context) => const [
@@ -389,6 +622,10 @@ class _ChatScreenState extends State<ChatScreen> {
                   PopupMenuItem(
                     value: 'photos',
                     child: Text('Photos in this chat'),
+                  ),
+                  PopupMenuItem(
+                    value: 'instructions',
+                    child: Text('Chat instructions'),
                   ),
                 ],
               ),
@@ -597,9 +834,17 @@ class _ChatScreenState extends State<ChatScreen> {
                                 speakReplies: widget.speakReplies,
                                 onSend: _send,
                                 pendingImage: _pendingImage,
-                                onPickImage: _pickImage,
+                                onPickImage: _showAttachSheet,
                                 onClearImage: () =>
                                     setState(() => _pendingImage = null),
+                                pendingAttachmentName: _pendingAttachmentName,
+                                pendingAttachmentType: _pendingAttachmentType,
+                                onClearAttachment: () => setState(() {
+                                  _pendingAttachmentPath = null;
+                                  _pendingAttachmentName = null;
+                                  _pendingAttachmentType = null;
+                                }),
+                                onShowHistory: _showPromptHistory,
                               ),
                             ],
                           );
@@ -656,6 +901,17 @@ class _MessageBubble extends StatelessWidget {
                 Navigator.pop(sheetContext);
               },
             ),
+            if (c != null)
+              ListTile(
+                leading: Icon(
+                  message.starred ? Icons.star : Icons.star_outline,
+                ),
+                title: Text(message.starred ? 'Unstar' : 'Star'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  c.toggleStar(message.id);
+                },
+              ),
             if (message.role == MessageRole.user && c != null)
               ListTile(
                 leading: const Icon(Icons.edit_outlined),
@@ -741,6 +997,31 @@ class _MessageBubble extends StatelessWidget {
                   ),
                 ),
               ),
+            if (message.attachmentType == 'voice' &&
+                message.attachmentPath != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: _VoiceNotePlayer(path: message.attachmentPath!),
+              ),
+            if (message.attachmentType == 'file')
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.description_outlined, size: 18),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        message.attachmentName ?? 'file',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             if (!isUser && !message.isStreaming && message.text.isNotEmpty)
               MarkdownBody(
                 data: message.text,
@@ -808,6 +1089,10 @@ class _Composer extends StatefulWidget {
     this.pendingImage,
     this.onPickImage,
     this.onClearImage,
+    this.pendingAttachmentName,
+    this.pendingAttachmentType,
+    this.onClearAttachment,
+    this.onShowHistory,
   });
 
   final TextEditingController controller;
@@ -818,6 +1103,10 @@ class _Composer extends StatefulWidget {
   final XFile? pendingImage;
   final VoidCallback? onPickImage;
   final VoidCallback? onClearImage;
+  final String? pendingAttachmentName;
+  final String? pendingAttachmentType;
+  final VoidCallback? onClearAttachment;
+  final VoidCallback? onShowHistory;
 
   @override
   State<_Composer> createState() => _ComposerState();
@@ -828,6 +1117,7 @@ class _ComposerState extends State<_Composer> {
   bool _listening = false;
   bool _speechAvailable = false;
   bool _wakeWordRequired = false;
+  String _assistantName = 'Nova';
   List<String> _quickReplies = [];
 
   static const wakeWordPrefKey = 'voice_wake_word';
@@ -845,6 +1135,10 @@ class _ComposerState extends State<_Composer> {
       setState(
         () => _wakeWordRequired = prefs.getBool(wakeWordPrefKey) ?? false,
       );
+      final rawName = (prefs.getString('nova_assistant_name') ?? '').trim();
+      if (rawName.isNotEmpty) {
+        setState(() => _assistantName = rawName);
+      }
     });
     QuickReplies.all().then((items) {
       if (!mounted) return;
@@ -905,11 +1199,13 @@ class _ComposerState extends State<_Composer> {
           var words = result.recognizedWords.trim();
           if (_wakeWordRequired && words.isNotEmpty) {
             // Poor-man's wake word through the same recognizer: only
-            // utterances addressed to Nova become messages; everything
-            // else is ignored and the mic stays open.
+            // utterances addressed to the assistant become messages;
+            // everything else is ignored and the mic stays open.
             final lower = words.toLowerCase();
-            final addressed = RegExp(r'^(hey|ok|okay)?\s*nova\b')
-                .firstMatch(lower);
+            final name = _assistantName.toLowerCase();
+            final addressed =
+                RegExp('^(hey|ok|okay)?\\s*$name\\b')
+                    .firstMatch(lower);
             if (addressed == null) words = '';
             if (addressed != null) {
               words = words.substring(addressed.end).trim();
@@ -1026,6 +1322,27 @@ class _ComposerState extends State<_Composer> {
                 ),
               ),
             ),
+          if (widget.pendingAttachmentName != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Chip(
+                  avatar: Icon(
+                    widget.pendingAttachmentType == 'voice'
+                        ? Icons.mic
+                        : Icons.description_outlined,
+                    size: 18,
+                  ),
+                  label: Text(
+                    widget.pendingAttachmentName!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onDeleted: widget.onClearAttachment,
+                ),
+              ),
+            ),
           if (_quickReplies.isNotEmpty && widget.enabled)
             Align(
               alignment: Alignment.centerLeft,
@@ -1054,9 +1371,14 @@ class _ComposerState extends State<_Composer> {
           Row(
             children: [
               IconButton(
+                onPressed: widget.enabled ? widget.onShowHistory : null,
+                icon: const Icon(Icons.history),
+                tooltip: 'Recent prompts',
+              ),
+              IconButton(
                 onPressed: widget.enabled ? widget.onPickImage : null,
-                icon: const Icon(Icons.image_outlined),
-                tooltip: 'Attach image',
+                icon: const Icon(Icons.add_circle_outline),
+                tooltip: 'Attach',
               ),
               Expanded(
                 child: TextField(
@@ -1096,6 +1418,56 @@ class _ComposerState extends State<_Composer> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Inline voice-note playback: play/pause with a progress-free simple
+/// control. audioplayers handles the platform player; the file is local.
+class _VoiceNotePlayer extends StatefulWidget {
+  const _VoiceNotePlayer({required this.path});
+
+  final String path;
+
+  @override
+  State<_VoiceNotePlayer> createState() => _VoiceNotePlayerState();
+}
+
+class _VoiceNotePlayerState extends State<_VoiceNotePlayer> {
+  final _player = AudioPlayer();
+  bool _playing = false;
+
+  @override
+  void dispose() {
+    _player.dispose();
+    super.dispose();
+  }
+
+  Future<void> _toggle() async {
+    if (_playing) {
+      await _player.pause();
+      setState(() => _playing = false);
+    } else {
+      await _player.play(DeviceFileSource(widget.path));
+      setState(() => _playing = true);
+      _player.onPlayerComplete.first.then((_) {
+        if (mounted) setState(() => _playing = false);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          icon: Icon(_playing ? Icons.pause_circle : Icons.play_circle),
+          iconSize: 32,
+          onPressed: _toggle,
+        ),
+        const Text('Voice note', style: TextStyle(fontSize: 13)),
+      ],
     );
   }
 }

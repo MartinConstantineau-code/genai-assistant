@@ -66,6 +66,8 @@ dependencies:
   googleapis: ^19.0.0
   extension_google_sign_in_as_googleapis_auth: ^3.0.0
   geolocator: ^13.0.4
+  record: ^7.2.0
+  audioplayers: ^6.8.1
 
 dependency_overrides:
   timezone: ^0.11.2

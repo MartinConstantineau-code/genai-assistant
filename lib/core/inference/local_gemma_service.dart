@@ -6,6 +6,7 @@ import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import '../../features/models/message.dart' as app;
 import 'nova_tools.dart';
 import 'inference_service.dart';
+import '../personality/personality.dart';
 
 /// On-device inference using flutter_edge_ai (LiteRT-LM).
 ///
@@ -24,19 +25,6 @@ class LocalGemmaService implements InferenceService {
 
   final String modelUrl;
   final String? huggingFaceToken;
-
-  /// Tuned for small on-device models: short, imperative, no nuance they
-  /// can't hold. Every rule here exists because its failure mode was
-  /// observed in testing (invented weather, guessing math, asking the
-  /// user for personal details after a tool error).
-  static const _systemInstruction =
-      'You are Nova, a private assistant running on the user\'s device. '
-      'Answer briefly in plain sentences unless asked for detail. '
-      'When a tool can answer — time, math, reminders, battery, location, '
-      'navigation, search, images — call it; never guess values a tool '
-      'provides. Never invent facts, weather, news, prices or events. '
-      'Never ask for phone numbers, emails or passwords. '
-      'When a tool fails, say so in one short sentence and stop.';
 
   @override
   String get name => 'on-device';
@@ -100,7 +88,9 @@ class LocalGemmaService implements InferenceService {
       tokenBuffer: 256,
       supportImage: vision,
       tools: NovaTools.definitions,
-      systemInstruction: _systemInstruction,
+      // Built fresh from settings at each initialization — personality
+      // changes apply to the next chat the engine opens.
+      systemInstruction: await Personality.buildSystemInstruction(),
     );
   }
 
