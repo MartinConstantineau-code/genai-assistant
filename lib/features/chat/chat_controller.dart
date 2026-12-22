@@ -43,6 +43,7 @@ class ChatController extends ChangeNotifier {
         role: MessageRole.user,
         text: trimmed,
         createdAt: DateTime.now(),
+        imagePath: imagePath,
       ),
     );
     final pending = ChatMessage(

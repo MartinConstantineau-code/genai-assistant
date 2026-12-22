@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -39,12 +40,20 @@ class _ChatScreenState extends State<ChatScreen> {
     super.dispose();
   }
 
-  void _send() {
+  void _send() async {
     final text = _input.text;
     final image = _pendingImage;
     _input.clear();
     setState(() => _pendingImage = null);
-    widget.controller.send(text, imagePath: image?.path);
+    String? imagePath;
+    if (image != null) {
+      // Copy out of the picker cache (OS may clean it) so history keeps it.
+      final dir = await getApplicationDocumentsDirectory();
+      final images = Directory('${dir.path}/images')..createSync();
+      imagePath = '${images.path}/img_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      await File(image.path).copy(imagePath);
+    }
+    widget.controller.send(text, imagePath: imagePath);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
         _scroll.jumpTo(_scroll.position.maxScrollExtent);
