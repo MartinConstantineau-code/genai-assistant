@@ -5,6 +5,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../../core/tts/tts_service.dart';
 
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -260,9 +261,26 @@ class _MessageBubble extends StatelessWidget {
                 ),
               ),
             ),
-          Text(
-            message.isStreaming && message.text.isEmpty ? '…' : message.text,
-          ),
+          if (!isUser && !message.isStreaming && message.text.isNotEmpty)
+            MarkdownBody(
+              data: message.text,
+              selectable: true,
+              styleSheet: MarkdownStyleSheet(
+                code: TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  backgroundColor: colors.surface,
+                ),
+                codeblockDecoration: BoxDecoration(
+                  color: colors.surface,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            )
+          else
+            Text(
+              message.isStreaming && message.text.isEmpty ? '…' : message.text,
+            ),
         ],
       ),
     );
