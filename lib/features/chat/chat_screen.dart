@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 import '../models/message.dart';
+import '../documents/documents_screen.dart';
 import 'chat_controller.dart';
 
 class ChatScreen extends StatefulWidget {
@@ -136,6 +137,19 @@ class _ChatScreenState extends State<ChatScreen> {
                         Navigator.of(context).pop();
                       },
                     ),
+                  const Divider(),
+                  ListTile(
+                    leading: const Icon(Icons.description_outlined),
+                    title: const Text('Documents'),
+                    onTap: () {
+                      Navigator.of(context).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const DocumentsScreen(),
+                        ),
+                      );
+                    },
+                  ),
                 ],
               );
             },

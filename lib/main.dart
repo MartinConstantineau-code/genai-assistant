@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'features/chat/chat_controller.dart';
 import 'features/chat/chat_screen.dart';
+import 'core/rag/rag_service.dart';
 import 'core/tts/tts_service.dart';
 import 'features/settings/settings_controller.dart';
 import 'features/settings/settings_screen.dart';
@@ -14,6 +15,7 @@ Future<void> main() async {
   final settings = await SettingsController.load();
   await FlutterEdgeAi.initialize(
     inferenceEngines: const [LiteRtLmEngine(), LlamaEngineProvider()],
+    embeddingBackends: const [LlamaEmbeddingBackend()],
     huggingFaceToken: settings.huggingFaceToken.isEmpty
         ? null
         : settings.huggingFaceToken,
@@ -38,6 +40,9 @@ class _GenAiAppState extends State<GenAiApp> {
     super.initState();
     _chat = _buildChat();
     _chat.loadHistory();
+    // Warm up retrieval only when the user has indexed documents before —
+    // the embedding model download is triggered by imports, never at startup.
+    RagService.instance.initializeIfIndexed();
     widget.settings.addListener(_onSettingsChanged);
   }
 

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/inference/inference_service.dart';
 import '../models/message.dart';
+import '../../core/rag/rag_service.dart';
 import 'history_store.dart';
 
 class ChatController extends ChangeNotifier {
@@ -135,6 +136,18 @@ class ChatController extends ChangeNotifier {
     }
     notifyListeners();
 
+    // RAG: ground the reply in imported documents when relevant chunks exist.
+    // The user-visible message stays clean; the model sees context + question.
+    var effectivePrompt = trimmed;
+    if (RagService.instance.isReady) {
+      final chunks = await RagService.instance.retrieve(trimmed);
+      if (chunks.isNotEmpty) {
+        effectivePrompt = 'Use the following document excerpts to answer.\n\n'
+            '---\n${chunks.join('\n---\n')}\n---\n\n'
+            'Question: $trimmed';
+      }
+    }
+
     if (!await _inference.isReady()) {
       try {
         await _inference.initialize(
@@ -162,7 +175,7 @@ class ChatController extends ChangeNotifier {
           : null;
       await for (final token in _inference.generate(
         List.unmodifiable(messages),
-        trimmed,
+        effectivePrompt,
         imageBytes: imageBytes,
       )) {
         buffer.write(token);

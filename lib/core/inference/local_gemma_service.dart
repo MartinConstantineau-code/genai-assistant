@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 
 import '../../features/models/message.dart' as app;
+import 'nova_tools.dart';
 import 'inference_service.dart';
 
 /// On-device inference using flutter_edge_ai (LiteRT-LM).
@@ -81,6 +82,7 @@ class LocalGemmaService implements InferenceService {
       topP: 0.95,
       tokenBuffer: 256,
       supportImage: vision,
+      tools: NovaTools.definitions,
     );
   }
 
@@ -105,7 +107,9 @@ class LocalGemmaService implements InferenceService {
       await chat.addQueryChunk(Message.text(text: prompt, isUser: true));
     }
 
-    await for (final response in chat.generateChatResponseAsync()) {
+    await for (final response in chat.generateChatResponseWithTools(
+      onToolCall: (call) async => NovaTools.execute(call.name, call.args),
+    )) {
       if (response is TextResponse) {
         yield response.token;
       }
