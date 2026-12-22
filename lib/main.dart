@@ -1,4 +1,5 @@
-import 'package:flutter_gemma/flutter_gemma.dart';
+import 'package:flutter_edge_ai/flutter_edge_ai.dart';
+import 'package:flutter_edge_ai_litertlm/flutter_edge_ai_litertlm.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'features/chat/chat_controller.dart';
@@ -10,7 +11,8 @@ import 'features/settings/settings_screen.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final settings = await SettingsController.load();
-  await FlutterGemma.initialize(
+  await FlutterEdgeAi.initialize(
+    inferenceEngines: const [LiteRtLmEngine()],
     huggingFaceToken: settings.huggingFaceToken.isEmpty
         ? null
         : settings.huggingFaceToken,

@@ -44,6 +44,7 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> newConversation({bool notify = true}) async {
+    await _inference.resetContext();
     conversationId = 'conv_${DateTime.now().millisecondsSinceEpoch}';
     conversationTitle = 'New conversation';
     messages.clear();
@@ -60,6 +61,7 @@ class ChatController extends ChangeNotifier {
   }
 
   Future<void> switchTo(String id, {bool notify = true}) async {
+    await _inference.resetContext();
     conversationId = id;
     messages
       ..clear()

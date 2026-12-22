@@ -1,17 +1,16 @@
 import 'dart:typed_data';
 
-import 'package:flutter_gemma/flutter_gemma.dart';
+import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 
 import '../../features/models/message.dart' as app;
 import 'inference_service.dart';
 
-/// On-device inference using flutter_gemma (LiteRT / MediaPipe GenAI).
+/// On-device inference using flutter_edge_ai (LiteRT-LM).
 ///
-/// The model file (a `.task` or litert bundle) is downloaded once from
-/// HuggingFace — Gemma models there require accepting the license and a
-/// free HF token, entered in Settings. After that everything runs offline.
-/// Despite the name, this backend is model-agnostic: Gemma, Qwen, Phi and
-/// Llama `.task`/`.litertlm` bundles all run through the same plugin.
+/// The model file (a `.litertlm` bundle) is downloaded once from
+/// HuggingFace — anonymous for litert-community models. After that
+/// everything runs offline. The engine is model-agnostic: Gemma, Qwen,
+/// Phi and Llama bundles all run through LiteRT-LM.
 class LocalGemmaService implements InferenceService {
   LocalGemmaService({required this.modelUrl, this.huggingFaceToken});
 
@@ -24,36 +23,54 @@ class LocalGemmaService implements InferenceService {
   final String modelUrl;
   final String? huggingFaceToken;
 
+  @override
+  String get name => 'on-device';
+
   InferenceModel? _model;
   InferenceChat? _chat;
 
-  @override
-  String get name => 'gemma-on-device';
+  /// Infer the model family from the download URL so chat-template
+  /// formatting matches the model being installed.
+  static ModelType _familyFor(String url) {
+    final u = url.toLowerCase();
+    if (u.contains('qwen3')) return ModelType.qwen3;
+    if (u.contains('qwen')) return ModelType.qwen;
+    if (u.contains('gemma-4') || u.contains('gemma4')) return ModelType.gemma4;
+    if (u.contains('gemma')) return ModelType.gemmaIt;
+    if (u.contains('phi')) return ModelType.phi;
+    if (u.contains('llama')) return ModelType.llama;
+    return ModelType.general;
+  }
 
   @override
-  Future<bool> isReady() async => _chat != null;
+  Future<bool> isReady() async {
+    // Cheap check only: the real test is whether initialization succeeds.
+    return _chat != null;
+  }
 
   @override
   Future<void> initialize({void Function(int progress)? onProgress}) async {
     if (_chat != null) return;
-    final fileType = modelUrl.endsWith('.litertlm')
-        ? ModelFileType.litertlm
-        : ModelFileType.task;
-    var builder = FlutterGemma.installModel(
-      modelType: ModelType.qwen,
-      fileType: fileType,
-    ).fromNetwork(modelUrl, token: huggingFaceToken);
-    if (onProgress != null) builder = builder.withProgress(onProgress);
+
+    var builder = FlutterEdgeAi.installModel(
+      modelType: _familyFor(modelUrl),
+      fileType: modelUrl.endsWith('.litertlm')
+          ? ModelFileType.litertlm
+          : ModelFileType.task,
+    ).fromNetwork(modelUrl);
+    if (onProgress != null) {
+      builder = builder.withProgress(onProgress);
+    }
     await builder.install();
-    _model = await FlutterGemma.getActiveModel(
+
+    // No preferredBackend override: LiteRT-LM picks the best available
+    // backend per device (GPU/NPU on real phones, CPU elsewhere) and
+    // falls back automatically when one fails to initialize.
+    _model = await FlutterEdgeAi.getActiveModel(
       maxTokens: 2048,
-      // LiteRT-LM (.litertlm) weight offsets are only supported on GPU;
-      // .task models run fine on CPU but also benefit.
-      preferredBackend: modelUrl.endsWith('.litertlm')
-          ? PreferredBackend.gpu
-          : null,
+      supportImage: true,
     );
-    _chat = await _model!.createChat(
+    _chat = await _model!.openChat(
       temperature: 0.8,
       topK: 40,
       topP: 0.95,
@@ -70,19 +87,19 @@ class LocalGemmaService implements InferenceService {
   }) async* {
     final chat = _chat;
     if (chat == null) {
-      throw StateError(
-        'Model not initialized — download it from Settings first.',
-      );
+      throw StateError('Local model not initialized');
     }
-    await chat.addQuery(
-      imageBytes != null
-          ? Message.withImage(
-              text: prompt,
-              imageBytes: imageBytes,
-              isUser: true,
-            )
-          : Message.text(text: prompt, isUser: true),
-    );
+
+    // LiteRT-LM keeps its own conversation state inside the chat object, so
+    // we only forward the new user turn — not the whole history.
+    if (imageBytes != null) {
+      await chat.addQueryChunk(
+        Message.withImage(text: prompt, imageBytes: imageBytes, isUser: true),
+      );
+    } else {
+      await chat.addQueryChunk(Message.text(text: prompt, isUser: true));
+    }
+
     await for (final response in chat.generateChatResponseAsync()) {
       if (response is TextResponse) {
         yield response.token;
@@ -91,9 +108,15 @@ class LocalGemmaService implements InferenceService {
   }
 
   @override
+  Future<void> resetContext() async {
+    await _chat?.clearHistory();
+  }
+
+  @override
   Future<void> dispose() async {
-    _chat = null;
+    await _chat?.close();
     await _model?.close();
+    _chat = null;
     _model = null;
   }
 }

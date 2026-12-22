@@ -53,6 +53,9 @@ class CloudGeminiService implements InferenceService {
   }
 
   @override
+  Future<void> resetContext() async {}
+
+  @override
   Future<void> dispose() async {
     _model = null;
   }

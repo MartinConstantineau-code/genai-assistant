@@ -31,5 +31,8 @@ class MockInferenceService implements InferenceService {
   }
 
   @override
+  Future<void> resetContext() async {}
+
+  @override
   Future<void> dispose() async {}
 }

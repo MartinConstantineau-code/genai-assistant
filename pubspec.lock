@@ -121,14 +121,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.1.8"
-  dart_sentencepiece_tokenizer:
-    dependency: transitive
-    description:
-      name: dart_sentencepiece_tokenizer
-      sha256: "23fd14a3a7a736e0a85c329ab0227f8eaf9626ef83b1d98b6f37fbc284fca8c8"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.4.1"
   dbus:
     dependency: transitive
     description:
@@ -137,6 +129,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.8.1"
+  decimal:
+    dependency: transitive
+    description:
+      name: decimal
+      sha256: "4137d4de00a42ff638a7ad60b1bcfa739d96695ede7fd8720a08576f668427a5"
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.2.7"
+  email_validator:
+    dependency: transitive
+    description:
+      name: email_validator
+      sha256: b19aa5d92fdd76fbc65112060c94d45ba855105a28bb6e462de7ff03b12fa1fb
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.0.0"
   fake_async:
     dependency: transitive
     description:
@@ -193,27 +201,27 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.9.3+6"
-  fixnum:
-    dependency: transitive
-    description:
-      name: fixnum
-      sha256: b6dc7065e46c974bc7c5f143080a6764ec7a4be6da1285ececdc37be96de53be
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.1.1"
   flutter:
     dependency: "direct main"
     description: flutter
     source: sdk
     version: "0.0.0"
-  flutter_gemma:
+  flutter_edge_ai:
     dependency: "direct main"
     description:
-      name: flutter_gemma
-      sha256: "72485d8a319bb4c0c00262b1c0e901eb0f0a6f61db5cae7ebfc80e3b5983567a"
+      name: flutter_edge_ai
+      sha256: "2ea9f8a0f1458d4dc63b89caf3c14df86d5ed330f354896a1899e7d486bbf43d"
       url: "https://pub.dev"
     source: hosted
-    version: "0.13.6"
+    version: "2.9.4"
+  flutter_edge_ai_litertlm:
+    dependency: "direct main"
+    description:
+      name: flutter_edge_ai_litertlm
+      sha256: "946dade95b25f653355fadbbfeba12f82b386cef73b9715763c654b84f7f6578"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.25.0"
   flutter_lints:
     dependency: "direct dev"
     description:
@@ -253,22 +261,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
-  glob:
+  genai_primitives:
     dependency: transitive
     description:
-      name: glob
-      sha256: "218aeb56050c714f62a3182775320dfa04602b55074873e24e31bbd39bda96fb"
+      name: genai_primitives
+      sha256: "5a1e8c7ae9caf01aa609f59c54de47b73f51bf1ae95e0f679b7c7ab6948c4d9d"
       url: "https://pub.dev"
     source: hosted
-    version: "2.2.0"
-  google_cloud:
-    dependency: transitive
-    description:
-      name: google_cloud
-      sha256: b385e20726ef5315d302c5933bfb728103116c5be2d3d17094b01a82da538c1f
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.5.0"
+    version: "0.2.4"
   google_generative_ai:
     dependency: "direct main"
     description:
@@ -277,30 +277,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "0.4.7"
-  google_identity_services_web:
-    dependency: transitive
-    description:
-      name: google_identity_services_web
-      sha256: "5d187c46dc59e02646e10fe82665fc3884a9b71bc1c90c2b8b749316d33ee454"
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.3.3+1"
-  googleapis_auth:
-    dependency: transitive
-    description:
-      name: googleapis_auth
-      sha256: "2456534364fe2be73edb694a550daed1d29e9b88ebba2dae05e196c96db1e691"
-      url: "https://pub.dev"
-    source: hosted
-    version: "2.4.0"
-  grpc:
-    dependency: transitive
-    description:
-      name: grpc
-      sha256: b33a44dec7c764b83a0a797ab07515800e5262b33bd13f2688cc03defbda07f8
-      url: "https://pub.dev"
-    source: hosted
-    version: "5.2.1"
   hooks:
     dependency: transitive
     description:
@@ -317,14 +293,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.7.0"
-  http2:
-    dependency: transitive
-    description:
-      name: http2
-      sha256: b53a9c7593fa2303ee84b9bf56a333994878b12f21853a211664163606cbc823
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.2.1"
   http_parser:
     dependency: transitive
     description:
@@ -437,14 +405,22 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.12.0"
+  json_schema_builder:
+    dependency: transitive
+    description:
+      name: json_schema_builder
+      sha256: "657db3229ba10305c48e8686e8b3aca16e12e639c3a7b96687a6eeb7836b6e1b"
+      url: "https://pub.dev"
+    source: hosted
+    version: "0.1.7"
   large_file_handler:
     dependency: transitive
     description:
       name: large_file_handler
-      sha256: c2ecaf552e8039119bbe3a094d15aecbafe833899f30b2dcfbb513eddf76b36f
+      sha256: "44bdb88d9d6803177ce0feb0ad3bab22ed1d328895284a59095b859b2672a305"
       url: "https://pub.dev"
     source: hosted
-    version: "0.3.1"
+    version: "0.5.2"
   leak_tracker:
     dependency: transitive
     description:
@@ -485,14 +461,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.0.1"
-  local_hnsw:
+  litertlm_dart:
     dependency: transitive
     description:
-      name: local_hnsw
-      sha256: "7fb0988e3f850121774d9dfe94068f843d87908d6b1e9ed5039710d8d9ae3f7a"
+      name: litertlm_dart
+      sha256: "4c25a1332e3b86bb38eb640af31f84ee198be2cba707d4bbed43219d0efbf94f"
       url: "https://pub.dev"
     source: hosted
-    version: "1.0.0"
+    version: "0.21.0"
   logging:
     dependency: transitive
     description:
@@ -541,14 +517,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.0"
-  native_toolchain_c:
+  mutex:
     dependency: transitive
     description:
-      name: native_toolchain_c
-      sha256: "6c049c1ca4854a8dc0f118042eefef3e3eac572ad9e5f4047e44cf3dcb9191f0"
+      name: mutex
+      sha256: "8827da25de792088eb33e572115a5eb0d61d61a3c01acbc8bcbe76ed78f1a1f2"
       url: "https://pub.dev"
     source: hosted
-    version: "0.19.7"
+    version: "3.1.0"
   nm:
     dependency: transitive
     description:
@@ -653,30 +629,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.1.8"
-  pool:
-    dependency: transitive
-    description:
-      name: pool
-      sha256: "4177f68c237ea2128d1bee66ac17b2ce05ba3dbaafcbdd54c5d40a39d0b6b11c"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.5.3"
-  process:
-    dependency: transitive
-    description:
-      name: process
-      sha256: "4242ba3508d37e01808bdf71ad1d5bb93a8d671bf2e7450e6b1b353fb0808891"
-      url: "https://pub.dev"
-    source: hosted
-    version: "5.0.6"
-  protobuf:
-    dependency: transitive
-    description:
-      name: protobuf
-      sha256: "13b6717366aa7ec3792dd62c19c7d33a785708224365f2db23c5ca01f1c1a0f2"
-      url: "https://pub.dev"
-    source: hosted
-    version: "6.1.0"
   pub_semver:
     dependency: transitive
     description:
@@ -685,6 +637,14 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.2.1"
+  rational:
+    dependency: transitive
+    description:
+      name: rational
+      sha256: "295b03f8e14122a09bdee93358b3ecb712e442541089ed66c338479da01b73ad"
+      url: "https://pub.dev"
+    source: hosted
+    version: "2.3.0"
   record_use:
     dependency: transitive
     description:
@@ -826,14 +786,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.4.4+1"
-  sqlite3:
-    dependency: transitive
-    description:
-      name: sqlite3
-      sha256: "8efa54b108f59226dbbadde218c7949e87ebccbe29eb9fa69d3dede486cb1e7d"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.9.3"
   stack_trace:
     dependency: transitive
     description:

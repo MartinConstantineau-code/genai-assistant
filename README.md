@@ -6,7 +6,7 @@ single Flutter codebase also builds for Linux, web, iOS, Windows, macOS.
 ## Design rules
 
 - **On-device first** — Gemma runs on the phone via LiteRT
-  ([flutter_gemma](https://pub.dev/packages/flutter_gemma)). Free, private,
+  ([flutter_edge_ai](https://pub.dev/packages/flutter_edge_ai)). Free, private,
   works offline.
 - **Cloud Gemini is strictly opt-in** — the user's own API key, entered in
   Settings. Nothing leaves the device unless the cloud backend is selected.
@@ -19,7 +19,7 @@ single Flutter codebase also builds for Linux, web, iOS, Windows, macOS.
 lib/
   core/inference/
     inference_service.dart       # backend abstraction (streaming contract)
-    local_gemma_service.dart     # on-device Gemma (flutter_gemma)
+    local_gemma_service.dart     # on-device Gemma (flutter_edge_ai)
     cloud_gemini_service.dart    # opt-in cloud fallback (user API key)
     mock_inference_service.dart  # deterministic backend for tests/dev
   features/

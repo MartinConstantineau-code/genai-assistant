@@ -28,5 +28,9 @@ abstract class InferenceService {
     Uint8List? imageBytes,
   });
 
+  /// Drops the model's conversational context. Called when the user
+  /// switches or starts a conversation so turns don't leak across chats.
+  Future<void> resetContext();
+
   Future<void> dispose();
 }

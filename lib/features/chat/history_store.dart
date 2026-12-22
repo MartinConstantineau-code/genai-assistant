@@ -53,7 +53,8 @@ class HistoryStore {
             );
             // Legacy rows all belong to one migrated conversation —
             // but only create it when there actually are any.
-            final count = Sqflite.firstIntValue(
+            final count =
+                Sqflite.firstIntValue(
                   await db.rawQuery('SELECT COUNT(*) FROM $_messages'),
                 ) ??
                 0;
