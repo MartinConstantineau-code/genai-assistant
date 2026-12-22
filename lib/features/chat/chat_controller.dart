@@ -8,7 +8,10 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/usage/usage_stats.dart';
+import '../../core/wellbeing/wellbeing_service.dart';
+import '../../core/translation/translation_service.dart';
 
+import 'package:battery_plus/battery_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/inference/inference_service.dart';
@@ -255,6 +258,9 @@ class ChatController extends ChangeNotifier {
     );
     _persist(messages[messages.length - 1]);
     UsageStats.trackMessageSent();
+    // Journal streaks: a user message in a journal-templated chat
+    // counts the day as journaled.
+    if (conversationTitle.startsWith('📔')) WellbeingService.markJournaled();
     if (trimmed.isNotEmpty) _trackPrompt(trimmed);
     const genericTitles = {'New conversation', 'Conversation'};
     if (genericTitles.contains(conversationTitle) && trimmed.isNotEmpty) {
@@ -298,6 +304,10 @@ class ChatController extends ChangeNotifier {
   }) async {
     generating = true;
     final genStart = DateTime.now();
+    var batteryBefore = -1;
+    try {
+      batteryBefore = await Battery().batteryLevel;
+    } catch (_) {}
     final pending = ChatMessage(
       id: '${conversationId}_a${_counter++}',
       role: MessageRole.assistant,
@@ -428,10 +438,19 @@ class ChatController extends ChangeNotifier {
         if (messages[i].text.isNotEmpty) {
           onReplyComplete?.call(messages[i].text);
           _publishToWidget(messages[i].text);
-          UsageStats.trackReply(
-            messages[i].text,
-            DateTime.now().difference(genStart).inMilliseconds,
-          );
+          final costMs = DateTime.now().difference(genStart).inMilliseconds;
+          UsageStats.trackReply(messages[i].text, costMs);
+          if (batteryBefore >= 0) {
+            try {
+              final after = await Battery().batteryLevel;
+              UsageStats.trackReplyCost(
+                genMs: costMs,
+                estTokens: (messages[i].text.length / 4).ceil(),
+                batteryBefore: batteryBefore,
+                batteryAfter: after,
+              );
+            } catch (_) {}
+          }
           // Knowledge base: every completed exchange joins the
           // retrieval index, so questions can be answered from past
           // chats. Only when the embedding index is ALREADY ready —
@@ -463,6 +482,23 @@ class ChatController extends ChangeNotifier {
       // Strip markdown-ish noise; the widget is plain text.
       final plain = text.replaceAll(RegExp('[#*`]'), '').trim();
       await prefs.setString('nova_last_reply', plain);
+      // The conversation widget renders the recent thread — last few
+      // non-empty messages as role/text pairs, markdown stripped.
+      final recent = messages
+          .where((m) => m.text.trim().isNotEmpty && !m.isStreaming)
+          .toList()
+          .reversed
+          .take(5)
+          .toList()
+          .reversed
+          .map(
+            (m) => {
+              'role': m.role == MessageRole.user ? 'user' : 'assistant',
+              'text': m.text.replaceAll(RegExp('[#*`]'), '').trim(),
+            },
+          )
+          .toList();
+      await prefs.setString('nova_recent_messages', jsonEncode(recent));
       await _widgetChannel.invokeMethod<void>('update');
     } catch (_) {}
   }
@@ -470,6 +506,21 @@ class ChatController extends ChangeNotifier {
   /// Generate an assistant reply without a user bubble — for proactive
   /// output like the morning briefing, where the prompt comes from Nova
   /// itself rather than anything the user typed.
+  /// Posts a locally-computed answer as an assistant message — used
+  /// when a feature (offline translation) produces the reply without
+  /// the model. Same persistence path as a generated reply.
+  void _insertLocalReply(String text) {
+    final msg = ChatMessage(
+      id: '${conversationId}_a${_counter++}',
+      role: MessageRole.assistant,
+      text: text,
+      createdAt: DateTime.now(),
+    );
+    messages.add(msg);
+    _persist(msg);
+    notifyListeners();
+  }
+
   /// On-device translation: the model detects the source language
   /// itself — foreign text comes back in English, English text in
   /// French (the user's locale family). Runs as an assistant turn so
@@ -477,6 +528,35 @@ class ChatController extends ChangeNotifier {
   Future<void> translateMessage(String text) async {
     if (generating) return;
     final snippet = text.length > 2000 ? text.substring(0, 2000) : text;
+    // Real translation packs first: ML Kit runs fully offline and is a
+    // proper translation model. The result posts as an assistant message
+    // through the normal streaming path's persistence — inserted directly
+    // since nothing streams. Falls back to the LLM when offline packs
+    // can't handle it (undetected/unsupported language pair).
+    final source = await TranslationService.instance.identify(snippet);
+    if (source != null && source != 'en') {
+      final translated = await TranslationService.instance.translate(
+        snippet,
+        targetCode: 'en',
+        sourceCode: source,
+      );
+      if (translated != null) {
+        _insertLocalReply(
+          '(translated from $source, on-device)\n$translated',
+        );
+        return;
+      }
+    } else if (source == 'en') {
+      final translated = await TranslationService.instance.translate(
+        snippet,
+        targetCode: 'fr',
+        sourceCode: 'en',
+      );
+      if (translated != null) {
+        _insertLocalReply('(traduit en français, on-device)\n$translated');
+        return;
+      }
+    }
     await generateSystem(
       'Translate this text. If it is not in English, translate it to '
       'English. If it is already in English, translate it to French. '

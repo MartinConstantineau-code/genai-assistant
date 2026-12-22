@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'quiet_hours.dart';
 
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
@@ -236,6 +237,14 @@ class ReminderService {
         if (start == null) continue;
         final alertAt = start.subtract(const Duration(minutes: 30));
         if (alertAt.isBefore(now)) continue;
+        // Quiet hours: an event heads-up is time-critical — shifting it
+        // past the event makes it useless, so during quiet hours it is
+        // dropped entirely rather than deferred into noise.
+        if (await QuietHours.insideWindowNow(
+              tz.TZDateTime.from(alertAt, tz.local),
+            )) {
+          continue;
+        }
         final hh = start.hour.toString().padLeft(2, '0');
         final mm = start.minute.toString().padLeft(2, '0');
         await _plugin.zonedSchedule(

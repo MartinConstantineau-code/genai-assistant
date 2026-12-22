@@ -4,6 +4,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 
+import '../notifications/quiet_hours.dart';
 import '../notifications/reminder_service.dart';
 
 /// User-defined recurring automations: a prompt Nova runs on a schedule —
@@ -152,9 +153,13 @@ class RoutineService {
       ),
     );
     final id = DateTime.now().millisecondsSinceEpoch % 500;
-    final when = tz.TZDateTime.now(tz.local).add(
+    final rawWhen = tz.TZDateTime.now(tz.local).add(
       Duration(milliseconds: (minutes * 60000).round()),
     );
+    // Smart timing: a scheduled message landing in quiet hours shifts
+    // to the morning rather than waking anyone — it is Nova-initiated
+    // (deferrable), unlike explicit user reminders.
+    final when = await QuietHours.adjust(rawWhen);
     await fln.zonedSchedule(
       id: _onceIdBase + id,
       title: 'Nova — scheduled message',

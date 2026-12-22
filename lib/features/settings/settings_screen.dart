@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/security/security_service.dart';
 import '../../core/models/model_upgrade_service.dart';
 import '../../core/focus/focus_mode.dart';
+import '../../core/notifications/quiet_hours.dart';
 
 import '../../core/backup/auto_backup_service.dart';
 import '../../core/backup/drive_backup_service.dart';
@@ -271,6 +272,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             style: Theme.of(context).textTheme.titleSmall,
           ),
           const _BriefingSettings(),
+          const _QuietHoursTile(),
           const SizedBox(height: 16),
           Text('Data', style: Theme.of(context).textTheme.titleSmall),
           ListTile(
@@ -1737,6 +1739,96 @@ class _FocusModePickerState extends State<_FocusModePicker> {
               ),
           ],
         ),
+      ],
+    );
+  }
+}
+
+/// Quiet hours: inside the window, Nova-initiated notifications defer
+/// to morning (scheduled messages) or drop (event heads-ups that would
+/// arrive after their event). User reminders always fire — they are
+/// explicit requests, the top urgency tier.
+class _QuietHoursTile extends StatefulWidget {
+  const _QuietHoursTile();
+
+  @override
+  State<_QuietHoursTile> createState() => _QuietHoursTileState();
+}
+
+class _QuietHoursTileState extends State<_QuietHoursTile> {
+  bool _enabled = false;
+  int _start = 22 * 60;
+  int _end = 7 * 60;
+
+  @override
+  void initState() {
+    super.initState();
+    SharedPreferences.getInstance().then((prefs) {
+      setState(() {
+        _enabled = prefs.getBool(QuietHours.enabledKey) ?? false;
+        _start = prefs.getInt(QuietHours.startKey) ?? 22 * 60;
+        _end = prefs.getInt(QuietHours.endKey) ?? 7 * 60;
+      });
+    });
+  }
+
+  String _fmt(int minutes) {
+    final h = (minutes ~/ 60).toString().padLeft(2, '0');
+    final m = (minutes % 60).toString().padLeft(2, '0');
+    return '$h:$m';
+  }
+
+  Future<void> _pick(bool isStart) async {
+    final current = isStart ? _start : _end;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: current ~/ 60, minute: current % 60),
+    );
+    if (picked == null) return;
+    final minutes = picked.hour * 60 + picked.minute;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(isStart ? QuietHours.startKey : QuietHours.endKey, minutes);
+    setState(() => isStart ? _start = minutes : _end = minutes);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          secondary: const Icon(Icons.bedtime_outlined),
+          title: const Text('Quiet hours'),
+          subtitle: Text(
+            _enabled
+                ? '${_fmt(_start)} – ${_fmt(_end)}: non-urgent notifications hold or drop'
+                : 'Nova-initiated notifications hold until morning',
+          ),
+          value: _enabled,
+          onChanged: (v) async {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setBool(QuietHours.enabledKey, v);
+            setState(() => _enabled = v);
+          },
+        ),
+        if (_enabled)
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _pick(true),
+                  child: Text('Starts ${_fmt(_start)}'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => _pick(false),
+                  child: Text('Ends ${_fmt(_end)}'),
+                ),
+              ),
+            ],
+          ),
       ],
     );
   }

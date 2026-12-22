@@ -89,6 +89,47 @@ class _UsageScreenState extends State<UsageScreen> {
                       ),
                     ),
                   ),
+                if ((_data['cost_samples'] as int? ?? 0) > 0) ...[
+                  Card(
+                    child: ListTile(
+                      leading: const Icon(Icons.bolt),
+                      title: const Text('Generation speed'),
+                      trailing: Text(
+                        () {
+                          final ms = _data['cost_ms'] as int? ?? 1;
+                          final t = _data['cost_tokens'] as int? ?? 0;
+                          final perSec = ms > 0 ? t / (ms / 1000) : 0;
+                          return '${perSec.toStringAsFixed(1)} tok/s';
+                        }(),
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                  ),
+                  if ((_data['cost_drain_samples'] as int? ?? 0) > 0)
+                    Card(
+                      child: ListTile(
+                        leading: const Icon(Icons.battery_saver_outlined),
+                        title: const Text('Battery per reply'),
+                        subtitle: const Text(
+                          'Measured on replies where the level moved',
+                        ),
+                        trailing: Text(
+                          () {
+                            final drain = _data['cost_drain'] as int? ?? 0;
+                            final n = _data['cost_drain_samples'] as int? ?? 1;
+                            return '${(drain / n).toStringAsFixed(1)}%';
+                          }(),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
                 if (firstUse != null)
                   Card(
                     child: ListTile(

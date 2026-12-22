@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:device_calendar/device_calendar.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
+import 'package:flutter_contacts/flutter_contacts.dart' as contacts;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Gathers the factual ingredients for the morning briefing: weather for
@@ -68,6 +69,13 @@ class BriefingData {
     }
     if (prefs != null && await _sectionOn(prefs, 'markets')) {
       final markets = await _markets();      if (markets != null) parts.add('Markets: $markets.');
+    }
+    // Birthdays ride the calendar section — both are "what matters today".
+    if (prefs != null && await _sectionOn(prefs, 'calendar')) {
+      final birthdays = await _upcomingBirthdays();
+      if (birthdays.isNotEmpty) {
+        parts.add('Upcoming birthdays: ' + birthdays.join('; ') + '.');
+      }
     }
     return parts.join('\n');
   }
@@ -333,4 +341,40 @@ class BriefingData {
     events.sort();
     return events.take(6).toList();
   }
+
+  /// Contacts with birthdays within a week — close enough to mention
+  /// in a morning briefing, far enough to still act on.
+  static Future<List<String>> _upcomingBirthdays() async {
+    try {
+      final status = await contacts.FlutterContacts.permissions
+          .request(contacts.PermissionType.read);
+      if (status != contacts.PermissionStatus.granted) return [];
+      final all = await contacts.FlutterContacts.getAll(
+        properties: {
+          contacts.ContactProperty.name,
+          contacts.ContactProperty.event,
+        },
+      );
+      final now = DateTime.now();
+      final out = <String>[];
+      for (final c in all) {
+        for (final ev in c.events) {
+          if (ev.label.label != contacts.EventLabel.birthday) continue;
+          var next = DateTime(now.year, ev.month, ev.day);
+          if (next.isBefore(now)) {
+            next = DateTime(now.year + 1, ev.month, ev.day);
+          }
+          final days = next.difference(now).inDays;
+          if (days <= 7) {
+            final when = days == 0 ? 'today' : 'in ' + days.toString() + ' day' + (days == 1 ? '' : 's');
+            out.add((c.displayName ?? 'Unknown') + ' ' + when);
+          }
+        }
+      }
+      return out;
+    } catch (_) {
+      return [];
+    }
+  }
+
 }

@@ -39,6 +39,26 @@ class UsageStats {
     _touchDay(d);
   });
 
+  /// Battery/performance profiling per reply: battery drain (when the
+  /// level actually moved — many devices report coarse percentages),
+  /// tokens/second, generation milliseconds. Averages are derived at
+  /// display time from the accumulated sums.
+  static Future<void> trackReplyCost({
+    required int genMs,
+    required int estTokens,
+    required int batteryBefore,
+    required int batteryAfter,
+  }) => _bump((d) {
+    d['cost_samples'] = (d['cost_samples'] as int? ?? 0) + 1;
+    d['cost_ms'] = (d['cost_ms'] as int? ?? 0) + genMs;
+    d['cost_tokens'] = (d['cost_tokens'] as int? ?? 0) + estTokens;
+    final drain = batteryBefore - batteryAfter;
+    if (drain > 0) {
+      d['cost_drain'] = (d['cost_drain'] as int? ?? 0) + drain;
+      d['cost_drain_samples'] = (d['cost_drain_samples'] as int? ?? 0) + 1;
+    }
+  });
+
   static Future<void> trackTool(String name) => _bump((d) {
     final tools = (d['tools'] as Map? ?? {}).cast<String, dynamic>();
     tools[name] = (tools[name] as int? ?? 0) + 1;

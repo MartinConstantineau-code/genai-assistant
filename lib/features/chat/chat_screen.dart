@@ -26,6 +26,7 @@ import 'package:pdf/widgets.dart' as pw;
 import '../media/media_screen.dart';
 import '../notifications/notification_inbox_screen.dart';
 import '../starred/starred_screen.dart';
+import '../wellbeing/wellbeing_screen.dart';
 import 'history_store.dart';
 import '../search/search_screen.dart';
 
@@ -728,6 +729,18 @@ class _ChatScreenState extends State<ChatScreen> {
                     MaterialPageRoute<void>(
                       builder: (_) =>
                           StarredScreen(controller: widget.controller),
+                    ),
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.favorite_outline),
+                title: const Text('Wellbeing'),
+                onTap: () {
+                  if (inDrawer) Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const WellbeingScreen(),
                     ),
                   );
                 },

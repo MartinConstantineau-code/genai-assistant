@@ -49,7 +49,8 @@ class ConversationTemplates {
           'This conversation is a daily journal. Help the user reflect '
           'on their day: ask one gentle follow-up question at a time, '
           'keep your replies short and warm, never lecture. When they '
-          'seem finished, offer a one-line summary of the entry.',
+          'seem finished, offer a one-line summary of the entry. When '
+          'the user expresses how they feel, record it with log_mood.',
     ),
     ConversationTemplate(
       name: 'Workout log',

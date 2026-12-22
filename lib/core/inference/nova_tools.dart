@@ -16,6 +16,7 @@ import '../memory/memory_service.dart';
 import '../notifications/reminder_service.dart';
 import '../routines/routine_service.dart';
 import '../focus/focus_mode.dart';
+import '../wellbeing/wellbeing_service.dart';
 import '../usage/usage_stats.dart';
 
 /// Built-in tools Nova exposes to the on-device model. datetime, calculate
@@ -180,6 +181,61 @@ class NovaTools {
         },
         'required': ['prompt_contains'],
       },
+    ),
+    const Tool(
+      name: 'draft_message',
+      description:
+          'Open the SMS app with a pre-written message to a contact. Use '
+          'when the user asks to text someone — the user reviews and '
+          'sends it themselves, nothing sends automatically.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'contact': {
+            'type': 'string',
+            'description': 'Contact name to look up',
+          },
+          'message': {'type': 'string', 'description': 'The draft text'},
+        },
+        'required': ['contact', 'message'],
+      },
+    ),
+    const Tool(
+      name: 'call_contact',
+      description:
+          'Open the phone dialer with a contact\'s number pre-filled. Use '
+          'when the user asks to call or phone someone.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'contact': {'type': 'string', 'description': 'Contact name'},
+        },
+        'required': ['contact'],
+      },
+    ),
+    const Tool(
+      name: 'log_mood',
+      description:
+          'Record the user\'s mood when they share how they feel — '
+          'especially in journal conversations. 1 is very low, 5 is great.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'mood': {'type': 'number', 'description': 'Mood 1-5'},
+          'note': {
+            'type': 'string',
+            'description': 'Short reason, e.g. "tired after work"',
+          },
+        },
+        'required': ['mood'],
+      },
+    ),
+    const Tool(
+      name: 'upcoming_birthdays',
+      description:
+          'List contacts with birthdays in the next 30 days. Use when the '
+          'user asks about birthdays or who to congratulate soon.',
+      parameters: {'type': 'object', 'properties': <String, dynamic>{}},
     ),
     const Tool(
       name: 'get_battery_level',
@@ -452,6 +508,23 @@ class NovaTools {
         return _whereAmI();
       case 'navigate_to':
         return _navigateTo((args['destination'] ?? '').toString());
+      case 'draft_message':
+        return _draftMessage(
+          (args['contact'] ?? '').toString(),
+          (args['message'] ?? '').toString(),
+        );
+      case 'call_contact':
+        return _callContact((args['contact'] ?? '').toString());
+      case 'log_mood':
+        final mood = (args['mood'] as num?)?.toInt() ?? 0;
+        if (mood < 1 || mood > 5) return {'error': 'mood must be 1-5'};
+        await WellbeingService.logMood(
+          mood,
+          (args['note'] ?? '').toString(),
+        );
+        return {'logged': mood};
+      case 'upcoming_birthdays':
+        return _upcomingBirthdays();
       case 'get_battery_level':
         final battery = Battery();
         final level = await battery.batteryLevel;
@@ -658,6 +731,111 @@ class NovaTools {
     } catch (e) {
       return {'error': 'no maps app available'};
     }
+  }
+
+  static Future<contacts.Contact?> _findContact(String name) async {
+    final status = await contacts.FlutterContacts.permissions.request(
+      contacts.PermissionType.read,
+    );
+    if (status != contacts.PermissionStatus.granted) return null;
+    final all = await contacts.FlutterContacts.getAll(
+      properties: {
+        contacts.ContactProperty.name,
+        contacts.ContactProperty.phone,
+      },
+    );
+    final needle = name.toLowerCase();
+    for (final c in all) {
+      final dn = (c.displayName ?? '').toLowerCase();
+      if (dn.contains(needle) && c.phones.isNotEmpty) {
+        return c;
+      }
+    }
+    return null;
+  }
+
+  static Future<Map<String, dynamic>> _draftMessage(
+    String name,
+    String message,
+  ) async {
+    if (name.trim().isEmpty || message.trim().isEmpty) {
+      return {'error': 'need contact and message'};
+    }
+    final c = await _findContact(name);
+    if (c == null) return {'error': 'contact not found or no permission'};
+    final number = c.phones.first.number;
+    try {
+      await AndroidIntent(
+        action: 'android.intent.action.SENDTO',
+        data:
+            'smsto:\$number?body=\${Uri.encodeComponent(message)}',
+      ).launch();
+      // The body must ride the SMS URI as a query on the data string;
+      // android intent encoding differs per device — fallback below.
+      return {'drafted': message, 'to': c.displayName};
+    } catch (_) {}
+    try {
+      await AndroidIntent(
+        action: 'android.intent.action.SENDTO',
+        data: 'smsto:\$number',
+        arguments: {'sms_body': message},
+      ).launch();
+      return {'drafted': message, 'to': c.displayName};
+    } catch (e) {
+      return {'error': 'no SMS app available'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> _callContact(String name) async {
+    if (name.trim().isEmpty) return {'error': 'need a contact name'};
+    final c = await _findContact(name);
+    if (c == null) return {'error': 'contact not found or no permission'};
+    try {
+      await AndroidIntent(
+        action: 'android.intent.action.DIAL',
+        data: 'tel:\${c.phones.first.number}',
+      ).launch();
+      return {'dialing': c.displayName, 'number': c.phones.first.number};
+    } catch (_) {
+      return {'error': 'no dialer available'};
+    }
+  }
+
+  static Future<Map<String, dynamic>> _upcomingBirthdays() async {
+    final status = await contacts.FlutterContacts.permissions.request(
+      contacts.PermissionType.read,
+    );
+    if (status != contacts.PermissionStatus.granted) {
+      return {'error': 'contacts permission needed'};
+    }
+    final all = await contacts.FlutterContacts.getAll(
+      properties: {
+        contacts.ContactProperty.name,
+        contacts.ContactProperty.event,
+      },
+    );
+    final now = DateTime.now();
+    final out = <Map<String, dynamic>>[];
+    for (final c in all) {
+      for (final ev in c.events) {
+        if (ev.label.label != contacts.EventLabel.birthday) continue;
+        var next = DateTime(now.year, ev.month, ev.day);
+        if (next.isBefore(now)) {
+          next = DateTime(now.year + 1, ev.month, ev.day);
+        }
+        final days = next.difference(now).inDays;
+        if (days <= 30) {
+          out.add({
+            'name': c.displayName ?? 'Unknown',
+            'birthday': '\${ev.month}/\${ev.day}',
+            'in_days': days,
+          });
+        }
+      }
+    }
+    out.sort((a, b) => (a['in_days'] as int).compareTo(b['in_days'] as int));
+    if (out.isEmpty) return {'birthdays': 'none in the next 30 days'};
+    return {'birthdays': out};
   }
 
   static Future<Map<String, dynamic>> _webSearch(String query) async {
