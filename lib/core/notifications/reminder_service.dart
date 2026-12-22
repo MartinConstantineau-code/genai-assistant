@@ -5,6 +5,7 @@ import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../briefing/briefing_data.dart';
+import 'notification_log.dart';
 import '../tts/tts_service.dart';
 
 /// Background entry point for reminder action taps (snooze/complete) —
@@ -28,6 +29,10 @@ class ReminderService {
   int _nextId = 1;
 
   /// Plugin init without any permission prompt — safe at app startup.
+  /// Public so schedulers re-arming alarms at startup don't trigger
+  /// the permission dialog before the user ever asked for anything.
+  Future<bool> initializeCore() => _initCore();
+
   Future<bool> _initCore() async {
     if (_initialized) return true;
     tz_data.initializeTimeZones();
@@ -54,8 +59,10 @@ class ReminderService {
   /// user actually asked for something notification-backed.
   Future<bool> initialize() async {
     if (!await _initCore()) return false;
-    final android = _plugin.resolvePlatformSpecificImplementation<
-        AndroidFlutterLocalNotificationsPlugin>();
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     await android?.requestNotificationsPermission();
     return true;
   }
@@ -65,7 +72,8 @@ class ReminderService {
   /// morning briefing. Created eagerly: subscribers attach before the
   /// plugin initializes, and a lazy controller would hand them a dead
   /// stream.
-  final _responseController = StreamController<NotificationResponse>.broadcast();
+  final _responseController =
+      StreamController<NotificationResponse>.broadcast();
 
   Stream<NotificationResponse> get responses => _responseController.stream;
 
@@ -108,8 +116,10 @@ class ReminderService {
     // notification stays as the visible + killed-app fallback.
     Timer(Duration(milliseconds: (minutes * 60000).round()), () {
       TtsService.instance.speak('Reminder: $text');
+      NotificationLog.add('fired', text);
     });
     BriefingData.trackReminder(text, when.toLocal());
+    NotificationLog.add('scheduled', text);
     return {
       'status': 'reminder scheduled',
       'text': text,
@@ -153,8 +163,10 @@ class ReminderService {
         androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
       await BriefingData.trackReminder(text, when.toLocal());
+      NotificationLog.add('snoozed', text);
     } else if (response.actionId == 'done') {
       await BriefingData.untrackReminder(text);
+      NotificationLog.add('completed', text);
     }
   }
 
@@ -165,7 +177,14 @@ class ReminderService {
   Future<void> scheduleBriefing(int hour, int minute) async {
     if (!await initialize()) return;
     final now = tz.TZDateTime.now(tz.local);
-    var first = tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
+    var first = tz.TZDateTime(
+      tz.local,
+      now.year,
+      now.month,
+      now.day,
+      hour,
+      minute,
+    );
     if (first.isBefore(now)) {
       first = first.add(const Duration(days: 1));
     }
@@ -236,6 +255,7 @@ class ReminderService {
           ),
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
         );
+        NotificationLog.add('event', '${e.title} starts at $hh:$mm');
       }
     } catch (_) {}
   }

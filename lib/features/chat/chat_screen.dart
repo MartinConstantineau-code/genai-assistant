@@ -16,6 +16,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../media/media_screen.dart';
+import '../notifications/notification_inbox_screen.dart';
 import 'history_store.dart';
 import '../search/search_screen.dart';
 
@@ -278,6 +279,18 @@ class _ChatScreenState extends State<ChatScreen> {
               // then unfiled — each sorted by recency from the store.
               ..._groupedConversationTiles(convs, inDrawer),
               const Divider(),
+              ListTile(
+                leading: const Icon(Icons.notifications_outlined),
+                title: const Text('Notifications'),
+                onTap: () {
+                  if (inDrawer) Navigator.of(context).pop();
+                  Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const NotificationInboxScreen(),
+                    ),
+                  );
+                },
+              ),
               ListTile(
                 leading: const Icon(Icons.photo_library_outlined),
                 title: const Text('Media'),

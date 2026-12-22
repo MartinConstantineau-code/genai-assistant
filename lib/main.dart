@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/backup/auto_backup_service.dart';
 import 'core/briefing/briefing_data.dart';
+import 'core/notifications/notification_log.dart';
 import 'core/notifications/reminder_service.dart';
 import 'core/routines/routine_service.dart';
 import 'features/chat/chat_controller.dart';
@@ -92,12 +93,14 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
       if (r.payload == ReminderService.briefingPayload) {
         // A briefing in the middle of an unrelated chat inherits that
         // chat's topics through the context — start a clean one instead.
+        NotificationLog.add('briefing', 'Morning briefing opened');
         await _chat.newConversation();
         _chat.generateSystem(await buildPrompt());
       } else if ((r.payload ?? '').startsWith(RoutineService.payloadPrefix)) {
         final prompt = r.payload!.substring(
           RoutineService.payloadPrefix.length,
         );
+        NotificationLog.add('routine', prompt);
         await _chat.newConversation();
         _chat.send(prompt);
       }
@@ -121,10 +124,12 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final payload = await ReminderService.instance.launchPayload();
       if (payload == ReminderService.briefingPayload) {
+        NotificationLog.add('briefing', 'Morning briefing opened');
         await _chat.newConversation();
         _chat.generateSystem(await buildPrompt());
       } else if ((payload ?? '').startsWith(RoutineService.payloadPrefix)) {
         final prompt = payload!.substring(RoutineService.payloadPrefix.length);
+        NotificationLog.add('routine', prompt);
         await _chat.newConversation();
         _chat.send(prompt);
       }
@@ -200,7 +205,12 @@ class _GenAiAppState extends State<GenAiApp> with WidgetsBindingObserver {
       home: _showOnboarding
           ? OnboardingScreen(
               settings: widget.settings,
-              onDone: () => setState(() => _showOnboarding = false),
+              onDone: () {
+                setState(() => _showOnboarding = false);
+                // Onboarding offered a head start: begin the model
+                // download now so first-use wait is short or zero.
+                _chat.warmUp();
+              },
             )
           : ChatScreen(
               controller: _chat,

@@ -1032,7 +1032,7 @@ class _RoutinesEditorState extends State<_RoutinesEditor> {
 
   Future<void> _save() async {
     await RoutineService.saveAll(_routines);
-    await RoutineService.instance.scheduleAll();
+    await RoutineService.instance.scheduleAll(askPermission: true);
   }
 
   static const _dayLabels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];

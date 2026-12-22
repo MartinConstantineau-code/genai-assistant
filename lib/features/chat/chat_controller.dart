@@ -129,6 +129,32 @@ class ChatController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Start the model download/initialization ahead of the first message
+  /// — called right after onboarding so the model is ready (or nearly)
+  /// by the time the user types. Fire-and-forget: failures surface
+  /// normally on first send, which retries initialization anyway.
+  Future<void>? _warmUpFuture;
+
+  Future<void> warmUp() {
+    return _warmUpFuture ??= _warmUp();
+  }
+
+  Future<void> _warmUp() async {
+    if (await _inference.isReady()) return;
+    try {
+      await _inference.initialize(
+        onProgress: (p) {
+          downloadProgress = p;
+          notifyListeners();
+        },
+      );
+    } catch (_) {
+      // Retried on first send — nothing to do here.
+    }
+    downloadProgress = null;
+    notifyListeners();
+  }
+
   void _persist(ChatMessage m) {
     HistoryStore.instance.upsert(
       m,
@@ -218,6 +244,9 @@ class ChatController extends ChangeNotifier {
       effectivePrompt = '$memoryBlock$effectivePrompt';
     }
 
+    if (_warmUpFuture != null && !await _inference.isReady()) {
+      await _warmUpFuture;
+    }
     if (!await _inference.isReady()) {
       // Progress events can outlive initialization (the download stream
       // delivers trailing updates after install() has returned) — without

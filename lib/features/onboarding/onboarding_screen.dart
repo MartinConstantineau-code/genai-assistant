@@ -27,20 +27,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     (
       label: 'Vision — text + photos',
       detail: 'Qwen2-VL 2B · ~1.6 GB download · understands images you share',
-      url:
-          'https://huggingface.co/litert-community/Qwen2-VL-2B/resolve/main/Qwen2-VL-2B.litertlm',
+      url: 'https://huggingface.co/litert-community/Qwen2-VL-2B/resolve/main/Qwen2-VL-2B.litertlm',
     ),
     (
       label: 'Fast — text only',
-      detail: 'Qwen2.5 1.5B · ~940 MB · quicker replies, no photo understanding',
-      url:
-          'https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
+      detail:
+          'Qwen2.5 1.5B · ~940 MB · quicker replies, no photo understanding',
+      url: 'https://huggingface.co/bartowski/Qwen2.5-1.5B-Instruct-GGUF/resolve/main/Qwen2.5-1.5B-Instruct-Q4_K_M.gguf',
     ),
     (
       label: 'Tiny — lowest storage',
       detail: 'SmolLM2 135M · ~138 MB · noticeably less capable, very fast',
-      url:
-          'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf',
+      url: 'https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf',
     ),
   ];
 
@@ -70,24 +68,28 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 24),
-            const ListTile(
-              leading: Icon(Icons.lock_outline),
-              title: Text('Private and on-device'),
-              subtitle: Text(
-                'Replies are generated on your phone — nothing leaves it.',
-              ),
+            _FeatureRow(
+              icon: Icons.lock_outline,
+              title: 'Private and on-device',
+              detail:
+                  'Replies are generated on your phone — nothing leaves it.',
             ),
-            const ListTile(
-              leading: Icon(Icons.mic_none),
-              title: Text('Voice conversations'),
-              subtitle: Text('Talk to Nova, hear the answers spoken back.'),
+            _FeatureRow(
+              icon: Icons.mic_none,
+              title: 'Voice conversations',
+              detail: 'Talk to Nova, hear the answers spoken back.',
             ),
-            const ListTile(
-              leading: Icon(Icons.description_outlined),
-              title: Text('Your documents'),
-              subtitle: Text(
-                'Import PDFs and ebooks, then ask questions about them.',
-              ),
+            _FeatureRow(
+              icon: Icons.description_outlined,
+              title: 'Your documents',
+              detail: 'Import PDFs and ebooks, then ask questions about them.',
+            ),
+            _FeatureRow(
+              icon: Icons.wb_sunny_outlined,
+              title: 'Proactive briefings',
+              detail:
+                  'Weather, calendar, news and markets every morning — '
+                  'if you want them.',
             ),
             const SizedBox(height: 24),
             Text(
@@ -124,8 +126,67 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 child: Text('Get started', style: TextStyle(fontSize: 16)),
               ),
             ),
+            const SizedBox(height: 4),
+            Center(
+              child: TextButton(
+                onPressed: _finish,
+                child: const Text('Skip — use the recommended model'),
+              ),
+            ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _FeatureRow extends StatelessWidget {
+  const _FeatureRow({
+    required this.icon,
+    required this.title,
+    required this.detail,
+  });
+
+  final IconData icon;
+  final String title;
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: colors.primaryContainer,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(icon, size: 20, color: colors.onPrimaryContainer),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.bold),
+                ),
+                Text(
+                  detail,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

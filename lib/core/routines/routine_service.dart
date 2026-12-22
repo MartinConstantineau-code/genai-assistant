@@ -81,8 +81,11 @@ class RoutineService {
   /// Replaces every routine alarm — ids are deterministic per routine
   /// index + weekday, so stale entries can't survive edits. Called on
   /// every startup and after any edit, same contract as event alerts.
-  Future<void> scheduleAll() async {
-    if (!await ReminderService.instance.initialize()) return;
+  Future<void> scheduleAll({bool askPermission = false}) async {
+    final ok = askPermission
+        ? await ReminderService.instance.initialize()
+        : await ReminderService.instance.initializeCore();
+    if (!ok) return;
     final fln = FlutterLocalNotificationsPlugin();
     await fln.initialize(
       settings: const InitializationSettings(
