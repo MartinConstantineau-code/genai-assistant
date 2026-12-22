@@ -3,6 +3,7 @@ import '../../core/imagegen/image_gen_service.dart';
 import '../../core/memory/memory_service.dart';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/inference/inference_service.dart';
@@ -244,11 +245,27 @@ class ChatController extends ChangeNotifier {
         _persist(messages[i]);
         if (messages[i].text.isNotEmpty) {
           onReplyComplete?.call(messages[i].text);
+          _publishToWidget(messages[i].text);
         }
       }
       generating = false;
       notifyListeners();
     }
+  }
+
+  /// Mirror the latest reply into shared preferences and poke the home
+  /// widget over the platform channel. Best-effort: the channel doesn't
+  /// exist on desktop or in tests, and the widget is Android-only.
+  static const _widgetChannel = MethodChannel('nova/widget');
+
+  Future<void> _publishToWidget(String text) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      // Strip markdown-ish noise; the widget is plain text.
+      final plain = text.replaceAll(RegExp('[#*`]'), '').trim();
+      await prefs.setString('nova_last_reply', plain);
+      await _widgetChannel.invokeMethod<void>('update');
+    } catch (_) {}
   }
 
   /// Remove the last assistant answer and generate a fresh one for the

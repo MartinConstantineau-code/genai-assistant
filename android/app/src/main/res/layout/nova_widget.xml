@@ -2,22 +2,39 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:orientation="horizontal"
+    android:orientation="vertical"
     android:gravity="center_vertical"
     android:padding="12dp"
     android:background="#E0F2EF"
     android:id="@+id/widget_root">
-    <TextView
-        android:layout_width="0dp"
+    <LinearLayout
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_weight="1"
-        android:text="Ask Nova"
-        android:textSize="16sp"
-        android:textColor="#004D40" />
+        android:orientation="horizontal"
+        android:gravity="center_vertical">
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Ask Nova"
+            android:textSize="16sp"
+            android:textStyle="bold"
+            android:textColor="#004D40" />
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="✦"
+            android:textSize="20sp"
+            android:textColor="#00695C" />
+    </LinearLayout>
     <TextView
-        android:layout_width="wrap_content"
+        android:id="@+id/widget_reply"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:text="✦"
-        android:textSize="22sp"
+        android:layout_marginTop="6dp"
+        android:text="Tap to open — answers appear here"
+        android:textSize="13sp"
+        android:maxLines="4"
+        android:ellipsize="end"
         android:textColor="#00695C" />
 </LinearLayout>

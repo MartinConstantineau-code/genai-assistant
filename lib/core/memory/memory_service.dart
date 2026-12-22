@@ -83,6 +83,25 @@ class MemoryService {
     } catch (_) {}
   }
 
+  /// Merge imported facts into memory, skipping case-insensitive
+  /// duplicates and respecting the cap. Returns how many were added.
+  static Future<int> mergeAll(List<dynamic> facts) async {
+    await _load();
+    var added = 0;
+    for (final f in facts) {
+      final fact = f.toString().trim();
+      if (fact.isEmpty) continue;
+      if (_cache!.any((m) => m.toLowerCase() == fact.toLowerCase())) {
+        continue;
+      }
+      if (_cache!.length >= maxMemories) break;
+      _cache!.add(fact);
+      added++;
+    }
+    if (added > 0) await _persist();
+    return added;
+  }
+
   /// Formatted block for prompt injection, or empty when nothing is known.
   static Future<String> promptBlock() async {
     await _load();

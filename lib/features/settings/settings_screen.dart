@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -221,6 +223,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
             contentPadding: EdgeInsets.zero,
             onTap: () => _exportAll(context),
           ),
+          ListTile(
+            leading: const Icon(Icons.file_download_outlined),
+            title: const Text('Import backup'),
+            subtitle: const Text('Restore conversations + memories from a Nova export'),
+            contentPadding: EdgeInsets.zero,
+            onTap: () => _importAll(context),
+          ),
         ],
       ),
     );
@@ -253,6 +262,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
       );
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Export failed: $e')));
+    }
+  }
+
+  /// Restore a Nova export picked as a JSON file. Idempotent — already
+  /// known conversation ids and duplicate memories are skipped, so the
+  /// same file can be imported twice safely.
+  Future<void> _importAll(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      final path = picked?.files.single.path;
+      if (path == null) return; // cancelled
+      final payload = jsonDecode(await File(path).readAsString());
+      if (payload is! Map || payload['conversations'] is! List) {
+        messenger.showSnackBar(
+          const SnackBar(content: Text('Not a Nova export file')),
+        );
+        return;
+      }
+      final convos = await HistoryStore.instance
+          .importAll(payload['conversations'] as List);
+      final memories = payload['memories'] is List
+          ? await MemoryService.mergeAll(payload['memories'] as List)
+          : 0;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            'Imported $convos conversation${convos == 1 ? '' : 's'}'
+            '${memories > 0 ? ' and $memories memor${memories == 1 ? 'y' : 'ies'}' : ''}',
+          ),
+        ),
+      );
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Import failed: $e')));
     }
   }
 }

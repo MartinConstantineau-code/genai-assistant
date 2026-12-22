@@ -205,6 +205,61 @@ class HistoryStore {
     ];
   }
 
+  /// Restore conversations from a Nova export file. Existing ids are
+  /// kept (ignore conflict) so importing the same file twice is a no-op;
+  /// image paths are dropped — the files don't travel with the JSON.
+  /// Returns the number of newly imported conversations.
+  Future<int> importAll(List<dynamic> conversations) async {
+    final db = await _open();
+    if (db == null) return 0;
+    var imported = 0;
+    final batch = db.batch();
+    for (final c in conversations) {
+      if (c is! Map) continue;
+      final id = c['id']?.toString();
+      if (id == null || id.isEmpty) continue;
+      final existing = Sqflite.firstIntValue(
+        await db.rawQuery(
+          'SELECT COUNT(*) FROM $_conversations WHERE id = ?',
+          [id],
+        ),
+      );
+      if ((existing ?? 0) > 0) continue;
+      imported++;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      batch.insert(_conversations, {
+        'id': id,
+        'title': c['title']?.toString() ?? 'Imported conversation',
+        'created_at': (c['created_at'] as num?)?.toInt() ?? now,
+        'updated_at': (c['updated_at'] as num?)?.toInt() ?? now,
+      });
+      final msgs = c['messages'];
+      if (msgs is List) {
+        var seq = 0;
+        for (final m in msgs) {
+          if (m is! Map) continue;
+          batch.insert(_messages, {
+            'id': '${id}_imp${seq}_$now',
+            'conversation_id': id,
+            'role': m['role']?.toString() == 'assistant'
+                ? 'assistant'
+                : 'user',
+            'text': m['text']?.toString() ?? '',
+            'created_at':
+                (m['created_at'] as num?)?.toInt() ??
+                now + seq, // keep order stable
+            'seq': seq,
+            'image_path': null,
+            'sources': m['sources']?.toString() ?? '',
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+          seq++;
+        }
+      }
+    }
+    await batch.commit(noResult: true);
+    return imported;
+  }
+
   /// Every conversation with all of its messages, as plain JSON-able
   /// maps — the full-history export.
   Future<List<Map<String, dynamic>>> exportAll() async {
