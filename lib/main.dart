@@ -18,6 +18,8 @@ Future<void> main() async {
   await FlutterEdgeAi.initialize(
     inferenceEngines: const [LiteRtLmEngine(), LlamaEngineProvider()],
     embeddingBackends: const [LlamaEmbeddingBackend()],
+    // ignore: experimental_member_use
+    imageGenerators: const [LlamaImageGeneratorProvider()],
     huggingFaceToken: settings.huggingFaceToken.isEmpty
         ? null
         : settings.huggingFaceToken,

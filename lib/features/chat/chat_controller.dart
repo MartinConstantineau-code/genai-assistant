@@ -1,4 +1,5 @@
 import 'dart:io';
+import '../../core/imagegen/image_gen_service.dart';
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -219,8 +220,15 @@ class ChatController extends ChangeNotifier {
     } finally {
       final i = messages.indexWhere((m) => m.id == pending.id);
       if (i >= 0) {
-        messages[i] = messages[i]
-            .copyWith(isStreaming: false, sources: sources);
+        // A generate_image tool call during this turn leaves its file path
+        // behind; attach it so the bubble renders the image.
+        final generated = ImageGenService.lastImagePath;
+        ImageGenService.lastImagePath = null;
+        messages[i] = messages[i].copyWith(
+          isStreaming: false,
+          sources: sources,
+          imagePath: generated,
+        );
         _persist(messages[i]);
         if (messages[i].text.isNotEmpty) {
           onReplyComplete?.call(messages[i].text);

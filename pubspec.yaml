@@ -114,3 +114,12 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+hooks:
+  user_defines:
+    llamadart:
+      llamadart_native_runtimes:
+        default: [llama_cpp]
+        platforms:
+          android: [llama_cpp, stable_diffusion]
+          linux: [llama_cpp, stable_diffusion]

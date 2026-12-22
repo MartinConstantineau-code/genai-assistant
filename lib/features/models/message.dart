@@ -21,10 +21,13 @@ class ChatMessage {
   /// Document names whose excerpts informed this answer (RAG citations).
   final List<String> sources;
 
+  static const _unset = Object();
+
   ChatMessage copyWith({
     String? text,
     bool? isStreaming,
     List<String>? sources,
+    Object? imagePath = _unset,
   }) =>
       ChatMessage(
         id: id,
@@ -32,7 +35,8 @@ class ChatMessage {
         text: text ?? this.text,
         createdAt: createdAt,
         isStreaming: isStreaming ?? this.isStreaming,
-        imagePath: imagePath,
+        imagePath:
+            imagePath == _unset ? this.imagePath : imagePath as String?,
         sources: sources ?? this.sources,
       );
 }

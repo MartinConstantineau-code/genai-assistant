@@ -9,6 +9,7 @@ import 'package:flutter_edge_ai/flutter_edge_ai.dart';
 import 'package:http/http.dart' as http;
 import 'package:torch_light/torch_light.dart';
 
+import '../imagegen/image_gen_service.dart';
 import '../notifications/reminder_service.dart';
 
 /// Built-in tools Nova exposes to the on-device model. datetime, calculate
@@ -176,6 +177,25 @@ class NovaTools {
         'required': ['query'],
       },
     ),
+    const Tool(
+      name: 'generate_image',
+      description:
+          'Create an image from a text description and show it to the user. '
+          'Use when the user asks to draw, generate or create a picture or '
+          'image. The first use downloads the image model, which can take '
+          'several minutes.',
+      parameters: {
+        'type': 'object',
+        'properties': {
+          'prompt': {
+            'type': 'string',
+            'description':
+                'Detailed description of the image to create, in English',
+          },
+        },
+        'required': ['prompt'],
+      },
+    ),
   ];
 
   /// Execute one tool call by name with decoded JSON arguments.
@@ -318,6 +338,16 @@ class NovaTools {
           return {'contacts': matches};
         } catch (e) {
           return {'error': 'contacts unavailable on this device'};
+        }
+      case 'generate_image':
+        final prompt = (args['prompt'] ?? '').toString().trim();
+        if (prompt.isEmpty) return {'error': 'empty prompt'};
+        try {
+          final path = await ImageGenService.generate(prompt);
+          return {'status': 'image generated and shown to the user',
+            'image_path': path};
+        } catch (e) {
+          return {'error': 'image generation failed: $e'};
         }
       default:
         return {'error': 'unknown tool: $name'};

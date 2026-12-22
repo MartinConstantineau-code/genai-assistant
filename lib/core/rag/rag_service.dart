@@ -222,10 +222,6 @@ class RagService {
         topK: topK,
         threshold: 0.65,
       );
-      for (final h in hits) {
-        // ignore: avoid_print
-        print('RAGHIT sim=${h.similarity} doc=${_docOf(h.metadata)}');
-      }
       return [
         for (final h in hits)
           RagHit(content: h.content, document: _docOf(h.metadata)),
