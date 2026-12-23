@@ -153,6 +153,8 @@ id view_tree_lifecycle_owner
 id view_tree_on_back_pressed_dispatcher_owner
 id view_tree_saved_state_registry_owner
 id view_tree_view_model_store_owner
+id widget_text
+id widget_title
 id wrapped_composition_tag
 integer m3c_window_layout_in_display_cutout_mode
 integer status_bar_notification_info_maxnum
@@ -165,7 +167,9 @@ layout notification_template_custom_big
 layout notification_template_icon_group
 layout notification_template_part_chronometer
 layout notification_template_part_time
+layout nova_widget
 string androidx_startup
+string app_name
 string call_notification_answer_action
 string call_notification_answer_video_action
 string call_notification_decline_action
@@ -242,6 +246,8 @@ string not_selected
 string range_end
 string range_start
 string selected
+string shortcut_new_chat
+string shortcut_voice
 string state_empty
 string state_off
 string state_on
@@ -269,3 +275,5 @@ styleable FontFamily fontProviderAuthority fontProviderCerts fontProviderFallbac
 styleable FontFamilyFont android_font android_fontWeight android_fontStyle android_ttcIndex android_fontVariationSettings font fontStyle fontVariationSettings fontWeight ttcIndex
 styleable GradientColor android_startColor android_endColor android_type android_centerX android_centerY android_gradientRadius android_tileMode android_centerColor android_startX android_startY android_endX android_endY
 styleable GradientColorItem android_color android_offset
+xml nova_widget
+xml shortcuts

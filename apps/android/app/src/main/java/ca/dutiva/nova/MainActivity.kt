@@ -13,7 +13,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             NovaTheme {
-                NovaApp()
+                NovaApp(startAction = intent?.action)
             }
         }
     }

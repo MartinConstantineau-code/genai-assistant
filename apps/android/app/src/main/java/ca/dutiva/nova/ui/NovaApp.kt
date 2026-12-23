@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -108,7 +109,7 @@ fun smartTitle(text: String): String {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun NovaApp() {
+fun NovaApp(startAction: String? = null) {
     val context = LocalContext.current
     val repo = remember { NovaRepository(context) }
     val scope = rememberCoroutineScope()
@@ -149,13 +150,45 @@ fun NovaApp() {
     var serverUrl by remember { mutableStateOf(repo.serverUrl) }
     var syncCode by remember { mutableStateOf(repo.userId) }
     var isSending by remember { mutableStateOf(false) }
+    var unlocked by remember { mutableStateOf(repo.pinHash == null) }
+    var voiceTrigger by remember { mutableStateOf(0) }
+
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     val activeConv = conversations.firstOrNull { it.id == activeConvId } ?: conversations.firstOrNull()
 
+    if (!unlocked) {
+        PinLockScreen(
+            expectedHash = repo.pinHash ?: "",
+            onUnlock = { unlocked = true },
+        )
+        return@NovaApp
+    }
+
     fun persistConversations() {
         repo.saveConversations(conversations.toList())
+    }
+
+// Launcher-shortcut actions
+    androidx.compose.runtime.LaunchedEffect(startAction) {
+        when (startAction) {
+            "ca.dutiva.nova.NEW_CHAT" -> {
+                val now = System.currentTimeMillis()
+                val conv = NovaConversation(
+                    id = "conv_${now}_shortcut",
+                    title = "New chat",
+                    createdAt = now,
+                    updatedAt = now,
+                )
+                conversations.add(0, conv)
+                activeConvId = conv.id
+                persistConversations()
+            }
+            "ca.dutiva.nova.VOICE" -> {
+                voiceTrigger++
+            }
+        }
     }
 
     fun updateConversation(id: String, transform: (NovaConversation) -> NovaConversation) {
@@ -335,6 +368,7 @@ fun NovaApp() {
                     tts?.speak(finalText, TextToSpeech.QUEUE_FLUSH, null, "nova_reply")
                 }
                 pushSync()
+                runCatching { ca.dutiva.nova.widget.NovaWidgetProvider.refreshAll(context) }
             } catch (err: Exception) {
                 val c = conversations.firstOrNull { it.id == convId }
                 val idx = c?.messages?.indexOfFirst { it.id == shellId } ?: -1
@@ -487,6 +521,7 @@ fun NovaApp() {
                         messages = activeConv?.messages ?: emptyList(),
                         isSending = isSending,
                         onSend = ::sendPrompt,
+                        voiceTrigger = voiceTrigger,
                     )
                     NovaTab.Docs -> DocsTab(
                         documents = documents,
@@ -544,6 +579,14 @@ fun NovaApp() {
                             syncCode = it
                             if (it.isNotBlank()) repo.userId = it
                         },
+                        pinSet = repo.pinHash != null,
+                        onSetPin = { pin ->
+                            repo.pinHash = hashPin(pin)
+                            unlocked = false
+                        },
+                        onRemovePin = {
+                            repo.pinHash = null
+                        },
                     )
                 }
             }
@@ -556,6 +599,7 @@ private fun ChatTab(
     messages: List<NovaMessage>,
     isSending: Boolean,
     onSend: (String) -> Unit,
+    voiceTrigger: Int = 0,
 ) {
     var input by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
@@ -570,6 +614,20 @@ private fun ChatTab(
             if (!spoken.isNullOrBlank()) {
                 input = spoken
             }
+        }
+    }
+
+
+    LaunchedEffect(voiceTrigger) {
+        if (voiceTrigger > 0) {
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                putExtra(
+                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
+                )
+                putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Nova")
+            }
+            runCatching { speechLauncher.launch(intent) }
         }
     }
 
@@ -851,6 +909,9 @@ private fun SettingsTab(
     onWebSearchChange: (Boolean) -> Unit,
     onSpeakRepliesChange: (Boolean) -> Unit,
     onSyncCodeChange: (String) -> Unit,
+    pinSet: Boolean,
+    onSetPin: (String) -> Unit,
+    onRemovePin: () -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -893,5 +954,76 @@ private fun SettingsTab(
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
         )
+        HorizontalDivider()
+        Text("Security", style = MaterialTheme.typography.titleMedium)
+        if (pinSet) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("App lock PIN is on")
+                TextButton(onClick = onRemovePin) { Text("Remove") }
+            }
+        } else {
+            var newPin by remember { mutableStateOf("") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedTextField(
+                    value = newPin,
+                    onValueChange = { newPin = it.filter { c -> c.isDigit() }.take(6) },
+                    label = { Text("Set a PIN (4–6 digits)") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                        keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+                    ),
+                )
+                TextButton(
+                    onClick = { if (newPin.length >= 4) { onSetPin(newPin); newPin = "" } },
+                    enabled = newPin.length >= 4,
+                ) { Text("Set") }
+            }
+        }
+    }
+}
+
+
+private fun hashPin(pin: String): String {
+    val digest = java.security.MessageDigest.getInstance("SHA-256")
+    return digest.digest(("nova-pin:" + pin).toByteArray()).joinToString("") { "%02x".format(it) }
+}
+
+@Composable
+private fun PinLockScreen(expectedHash: String, onUnlock: () -> Unit) {
+    var pin by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier.fillMaxSize().padding(32.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("Nova is locked", style = MaterialTheme.typography.headlineSmall)
+        Spacer(Modifier.height(16.dp))
+        OutlinedTextField(
+            value = pin,
+            onValueChange = { pin = it.filter { c -> c.isDigit() }.take(6); error = false },
+            placeholder = { Text("PIN") },
+            singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                keyboardType = androidx.compose.ui.text.input.KeyboardType.NumberPassword
+            ),
+        )
+        if (error) {
+            Spacer(Modifier.height(8.dp))
+            Text("Wrong PIN", color = MaterialTheme.colorScheme.error)
+        }
+        Spacer(Modifier.height(16.dp))
+        Button(onClick = {
+            if (hashPin(pin) == expectedHash) onUnlock() else { error = true; pin = "" }
+        }) { Text("Unlock") }
     }
 }

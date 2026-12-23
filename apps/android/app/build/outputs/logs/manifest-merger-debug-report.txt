@@ -1,9 +1,9 @@
 -- Merging decision tree log ---
 manifest
-ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:2:1-22:12
-INJECTED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:2:1-22:12
-INJECTED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:2:1-22:12
-INJECTED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:2:1-22:12
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:2:1-39:12
+INJECTED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:2:1-39:12
+INJECTED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:2:1-39:12
+INJECTED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:2:1-39:12
 MERGED from [androidx.activity:activity:1.10.0] /home/ubuntu/.gradle/caches/8.11.1/transforms/58ebe651e171a0546095eb08156c2238/transformed/activity-1.10.0/AndroidManifest.xml:17:1-22:12
 MERGED from [androidx.compose.material3:material3-android:1.3.1] /home/ubuntu/.gradle/caches/8.11.1/transforms/de8de35990547289319eedc5ed7ee1e0/transformed/material3-release/AndroidManifest.xml:17:1-22:12
 MERGED from [androidx.compose.material:material-android:1.7.8] /home/ubuntu/.gradle/caches/8.11.1/transforms/eb41fee7cdfb01cb4523674509393ac4/transformed/material-release/AndroidManifest.xml:2:1-7:12
@@ -67,9 +67,17 @@ uses-permission#android.permission.RECORD_AUDIO
 ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:4:5-71
 	android:name
 		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:4:22-68
+uses-permission#android.permission.POST_NOTIFICATIONS
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:5:5-77
+	android:name
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:5:22-74
+uses-permission#android.permission.USE_BIOMETRIC
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:6:5-72
+	android:name
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:6:22-69
 application
-ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:6:5-21:19
-INJECTED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:6:5-21:19
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:8:5-38:19
+INJECTED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:8:5-38:19
 MERGED from [androidx.compose.ui:ui-tooling-android:1.7.8] /home/ubuntu/.gradle/caches/8.11.1/transforms/b66a3b212398768aafac2b6896d7c56c/transformed/ui-tooling-release/AndroidManifest.xml:22:5-26:19
 MERGED from [androidx.compose.ui:ui-tooling-android:1.7.8] /home/ubuntu/.gradle/caches/8.11.1/transforms/b66a3b212398768aafac2b6896d7c56c/transformed/ui-tooling-release/AndroidManifest.xml:22:5-26:19
 MERGED from [androidx.emoji2:emoji2:1.3.0] /home/ubuntu/.gradle/caches/8.11.1/transforms/e944d2a0e8f857e281c6081cf2ac857b/transformed/emoji2-1.3.0/AndroidManifest.xml:23:5-33:19
@@ -89,33 +97,59 @@ MERGED from [androidx.versionedparcelable:versionedparcelable:1.1.1] /home/ubunt
 	android:appComponentFactory
 		ADDED from [androidx.core:core:1.15.0] /home/ubuntu/.gradle/caches/8.11.1/transforms/d5a39e95ef83bb9b2a5a49d1421f0179/transformed/core-1.15.0/AndroidManifest.xml:28:18-86
 	android:supportsRtl
-		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:10:9-35
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:12:9-35
 	android:label
-		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:9:9-29
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:11:9-29
 	android:allowBackup
-		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:7:9-35
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:9:9-35
 	android:theme
-		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:11:9-72
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:13:9-72
 	android:usesCleartextTraffic
-		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:8:9-44
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:10:9-44
 activity#ca.dutiva.nova.MainActivity
-ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:12:9-20:20
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:14:9-25:20
 	android:windowSoftInputMode
-		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:15:13-55
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:17:13-55
 	android:exported
-		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:14:13-36
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:16:13-36
 	android:name
-		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:13:13-41
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:15:13-41
 intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
-ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:16:13-19:29
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:18:13-21:29
 action#android.intent.action.MAIN
-ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:17:17-69
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:19:17-69
 	android:name
-		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:17:25-66
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:19:25-66
 category#android.intent.category.LAUNCHER
-ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:18:17-77
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:20:17-77
 	android:name
-		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:18:27-74
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:20:27-74
+meta-data#android.app.shortcuts
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:22:13-24:53
+	android:resource
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:24:17-50
+	android:name
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:23:17-53
+receiver#ca.dutiva.nova.widget.NovaWidgetProvider
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:27:9-37:20
+	android:label
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:30:13-33
+	android:exported
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:29:13-37
+	android:name
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:28:13-54
+intent-filter#action:name:android.appwidget.action.APPWIDGET_UPDATE
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:31:13-33:29
+action#android.appwidget.action.APPWIDGET_UPDATE
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:32:17-84
+	android:name
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:32:25-81
+meta-data#android.appwidget.provider
+ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:34:13-36:55
+	android:resource
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:36:17-52
+	android:name
+		ADDED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml:35:17-58
 uses-sdk
 INJECTED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml reason: use-sdk injection requested
 INJECTED from /home/ubuntu/repos/genai_assistant/apps/android/app/src/main/AndroidManifest.xml

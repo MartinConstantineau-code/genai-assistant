@@ -1,0 +1,14 @@
+[
+    {
+        "merged": "ca.dutiva.nova.app-debug-48:/layout_nova_widget.xml.flat",
+        "source": "ca.dutiva.nova.app-main-50:/layout/nova_widget.xml"
+    },
+    {
+        "merged": "ca.dutiva.nova.app-debug-48:/xml_nova_widget.xml.flat",
+        "source": "ca.dutiva.nova.app-main-50:/xml/nova_widget.xml"
+    },
+    {
+        "merged": "ca.dutiva.nova.app-debug-48:/xml_shortcuts.xml.flat",
+        "source": "ca.dutiva.nova.app-main-50:/xml/shortcuts.xml"
+    }
+]

@@ -1,2 +1,10 @@
 R_DEF: Internal format may change without notice
 local
+id widget_text
+id widget_title
+layout nova_widget
+string app_name
+string shortcut_new_chat
+string shortcut_voice
+xml nova_widget
+xml shortcuts

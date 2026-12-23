@@ -62,6 +62,13 @@ class NovaRepository(context: Context) {
         get() = prefs.getString("assistant_name", "Nova") ?: "Nova"
         set(value) = prefs.edit().putString("assistant_name", value.ifBlank { "Nova" }).apply()
 
+    var pinHash: String?
+        get() = prefs.getString("pin_hash", null)
+        set(value) {
+            if (value == null) prefs.edit().remove("pin_hash").apply()
+            else prefs.edit().putString("pin_hash", value).apply()
+        }
+
     var tone: String
         get() = prefs.getString("tone", "friendly") ?: "friendly"
         set(value) = prefs.edit().putString("tone", value).apply()
