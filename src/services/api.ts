@@ -6,11 +6,13 @@ export interface StreamCallbacks {
   onTool?: (name: string) => void;
   onDone: (result: {
     actions: Array<{
-      type: 'remember' | 'forget' | 'log_mood';
+      type: 'remember' | 'forget' | 'log_mood' | 'generated_image';
       fact?: string;
       query?: string;
       mood?: number;
       note?: string;
+      dataUrl?: string;
+      prompt?: string;
     }>;
     toolsUsed: string[];
     webSources: WebSource[];

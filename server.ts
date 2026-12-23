@@ -137,11 +137,13 @@ interface ChatRequestBody {
 }
 
 interface ClientAction {
-  type: 'remember' | 'forget' | 'log_mood';
+  type: 'remember' | 'forget' | 'log_mood' | 'generated_image';
   fact?: string;
   query?: string;
   mood?: number;
   note?: string;
+  dataUrl?: string;
+  prompt?: string;
 }
 
 function parseDataUrl(dataUrl: string): { mime_type: string; data: string } | null {
@@ -322,6 +324,41 @@ async function executeToolCall(
       instruction:
         'Compose a warm, concise morning briefing from these facts. If web search is enabled, add a 3-item news digest.',
     };
+  }
+
+  if (name === 'generate_image') {
+    const prompt = String(args.prompt ?? '').trim();
+    if (!prompt) return { error: 'empty prompt' };
+    if (MOCK_AI) {
+      // 1x1 teal pixel placeholder in mock mode
+      actions.push({
+        type: 'generated_image',
+        dataUrl:
+          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+        prompt,
+      });
+      return { status: 'image generated and delivered to the user' };
+    }
+    try {
+      const ai = getAiClient();
+      const result = await ai.models.generateImages({
+        model: 'imagen-3.0-generate-002',
+        prompt,
+        config: { numberOfImages: 1 },
+      });
+      const img = result.generatedImages?.[0]?.image;
+      const bytes = img?.imageBytes;
+      const mime = img?.mimeType ?? 'image/png';
+      if (!bytes) return { error: 'image generation returned no image' };
+      actions.push({
+        type: 'generated_image',
+        dataUrl: `data:${mime};base64,${bytes}`,
+        prompt,
+      });
+      return { status: 'image generated and delivered to the user in chat' };
+    } catch (err) {
+      return { error: `image generation failed: ${err instanceof Error ? err.message : 'unknown'}` };
+    }
   }
 
   const agentResult = await executeAgentTool(name, args, userId, agentStore);

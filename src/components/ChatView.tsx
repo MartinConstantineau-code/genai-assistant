@@ -4,11 +4,14 @@ import remarkGfm from 'remark-gfm';
 import {
   Check,
   Copy,
+  FileText,
+  GitBranch,
   Globe,
   Image as ImageIcon,
   Menu,
   Mic,
   MicOff,
+  MoreVertical,
   Pencil,
   Send,
   Settings,
@@ -38,6 +41,10 @@ interface ChatViewProps {
   onToggleStar: (messageId: string) => void;
   onSpeakText: (text: string) => void;
   onVoiceUsed: () => void;
+  onForkMessage: (messageId: string) => void;
+  onRegenerate: () => void;
+  onExportMarkdown: () => void;
+  onSetInstructions: (instructions: string) => void;
 }
 
 interface SpeechRecognitionEventLike {
@@ -76,22 +83,34 @@ export const ChatView: React.FC<ChatViewProps> = ({
   onToggleStar,
   onSpeakText,
   onVoiceUsed,
+  onForkMessage,
+  onRegenerate,
+  onExportMarkdown,
+  onSetInstructions,
 }) => {
   const [input, setInput] = useState('');
   const [pendingImage, setPendingImage] = useState<string | undefined>();
+  const [pendingFile, setPendingFile] = useState<{ name: string; content: string } | undefined>();
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(conversation.title);
   const [isListening, setIsListening] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
+  const [instructionsDraft, setInstructionsDraft] = useState(conversation.instructions ?? '');
 
   const bottomRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const docInputRef = useRef<HTMLInputElement>(null);
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   useEffect(() => {
     setTitleDraft(conversation.title);
     setEditingTitle(false);
-  }, [conversation.id, conversation.title]);
+    setInstructionsDraft(conversation.instructions ?? '');
+    setMenuOpen(false);
+    setInstructionsOpen(false);
+  }, [conversation.id, conversation.title, conversation.instructions]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -100,11 +119,28 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const handleSubmit = (e?: React.FormEvent) => {
     e?.preventDefault();
     const trimmed = input.trim();
-    if ((!trimmed && !pendingImage) || isSending) return;
+    if ((!trimmed && !pendingImage && !pendingFile) || isSending) return;
     triggerHaptic(10);
-    onSendMessage(trimmed, pendingImage);
+    const composed = pendingFile
+      ? `${trimmed ? trimmed + '\n\n' : ''}[Attached file: ${pendingFile.name}]\n\n\`\`\`\n${pendingFile.content.slice(0, 12000)}\n\`\`\``
+      : trimmed;
+    onSendMessage(composed, pendingImage);
     setInput('');
     setPendingImage(undefined);
+    setPendingFile(undefined);
+  };
+
+  const handleFilePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPendingFile({ name: file.name, content: reader.result });
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
   };
 
   const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -294,6 +330,68 @@ export const ChatView: React.FC<ChatViewProps> = ({
             )}
           </button>
 
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              title="Chat options"
+              className="p-2 rounded-full transition-colors cursor-pointer"
+              style={{ color: 'var(--nova-text)' }}
+            >
+              <MoreVertical className="w-5 h-5" />
+            </button>
+            {menuOpen && (
+              <div
+                className="absolute right-0 top-11 z-30 w-56 rounded-xl border shadow-lg py-1.5"
+                style={{
+                  backgroundColor: 'var(--nova-surface)',
+                  borderColor: 'var(--nova-border)',
+                }}
+              >
+                {[
+                  {
+                    label: 'Chat instructions',
+                    action: () => {
+                      setMenuOpen(false);
+                      setInstructionsOpen(true);
+                    },
+                  },
+                  {
+                    label: 'Regenerate last reply',
+                    action: () => {
+                      setMenuOpen(false);
+                      onRegenerate();
+                    },
+                  },
+                  {
+                    label: 'Export as markdown',
+                    action: () => {
+                      setMenuOpen(false);
+                      onExportMarkdown();
+                    },
+                  },
+                  {
+                    label: 'Print / save as PDF',
+                    action: () => {
+                      setMenuOpen(false);
+                      window.print();
+                    },
+                  },
+                ].map((item) => (
+                  <button
+                    key={item.label}
+                    type="button"
+                    onClick={item.action}
+                    className="w-full text-left px-4 py-2.5 text-sm hover:bg-black/5 cursor-pointer"
+                    style={{ color: 'var(--nova-text)' }}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={onOpenSettings}
@@ -453,6 +551,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     </button>
                     <button
                       type="button"
+                      onClick={() => onForkMessage(msg.id)}
+                      title="Fork conversation from here"
+                      className="p-1 rounded hover:bg-black/5 cursor-pointer"
+                      style={{ color: 'var(--nova-muted)' }}
+                    >
+                      <GitBranch className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => copyText(msg)}
                       title="Copy"
                       className="p-1 rounded hover:bg-black/5 cursor-pointer"
@@ -527,6 +634,22 @@ export const ChatView: React.FC<ChatViewProps> = ({
         }}
       >
         <div className="max-w-3xl mx-auto">
+          {pendingFile && (
+            <div
+              className="mb-2 inline-flex items-center gap-2 text-xs px-3 py-1.5 rounded-full border"
+              style={{ borderColor: 'var(--nova-border)', color: 'var(--nova-text)' }}
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span className="max-w-[200px] truncate">{pendingFile.name}</span>
+              <button
+                type="button"
+                onClick={() => setPendingFile(undefined)}
+                className="cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {pendingImage && (
             <div className="mb-2 relative inline-block">
               <img
@@ -553,6 +676,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
               onChange={handleImagePick}
               className="hidden"
             />
+            <input
+              ref={docInputRef}
+              type="file"
+              accept=".txt,.md,.csv,.json,.log,.xml,.yaml,.yml,text/plain,text/markdown,text/csv,application/json"
+              onChange={handleFilePick}
+              className="hidden"
+            />
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -561,6 +691,15 @@ export const ChatView: React.FC<ChatViewProps> = ({
               style={{ color: 'var(--nova-text)' }}
             >
               <ImageIcon className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => docInputRef.current?.click()}
+              title="Attach text file"
+              className="p-2.5 rounded-full hover:bg-black/5 transition-colors shrink-0 cursor-pointer"
+              style={{ color: 'var(--nova-text)' }}
+            >
+              <FileText className="w-5 h-5" />
             </button>
 
             <input
@@ -604,6 +743,59 @@ export const ChatView: React.FC<ChatViewProps> = ({
           </form>
         </div>
       </div>
+      {/* Per-conversation instructions dialog */}
+      {instructionsOpen && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/40"
+          onClick={() => setInstructionsOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border p-5 space-y-3"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-base font-semibold" style={{ color: 'var(--nova-text)' }}>
+              Instructions for this chat
+            </h3>
+            <p className="text-xs" style={{ color: 'var(--nova-muted)' }}>
+              These are injected into every turn of this conversation only — e.g. "always answer
+              in French" or "treat this as a workout log".
+            </p>
+            <textarea
+              value={instructionsDraft}
+              onChange={(e) => setInstructionsDraft(e.target.value)}
+              rows={4}
+              className="w-full text-sm px-3 py-2 rounded-lg border bg-transparent"
+              style={{ borderColor: 'var(--nova-border)', color: 'var(--nova-text)' }}
+              placeholder="Custom instructions…"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setInstructionsOpen(false)}
+                className="px-4 py-2 text-sm rounded-lg cursor-pointer"
+                style={{ color: 'var(--nova-muted)' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onSetInstructions(instructionsDraft);
+                  setInstructionsOpen(false);
+                }}
+                className="px-4 py-2 text-sm rounded-lg font-medium cursor-pointer"
+                style={{ backgroundColor: 'var(--nova-primary)', color: '#fff' }}
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

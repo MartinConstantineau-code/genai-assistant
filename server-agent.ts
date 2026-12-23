@@ -260,6 +260,28 @@ export const AGENT_TOOL_DEFS = [
     parameters: { type: 'object', properties: {} },
   },
   {
+    name: 'read_webpage',
+    description: 'Fetches a web page and returns its main text content. Use when the user pastes a link or needs details beyond search snippets.',
+    parameters: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'The full URL to fetch.' },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'generate_image',
+    description: 'Generates an image from a text description. The image is delivered to the user directly in chat.',
+    parameters: {
+      type: 'object',
+      properties: {
+        prompt: { type: 'string', description: 'Detailed description of the image to create.' },
+      },
+      required: ['prompt'],
+    },
+  },
+  {
     name: 'set_location',
     description: 'Stores the user location for weather and briefings.',
     parameters: {
@@ -331,6 +353,42 @@ export async function executeAgentTool(
     state.locationName = geo.name + (geo.country ? `, ${geo.country}` : '');
     store.write(userId, state);
     return { status: 'location stored', location: state.locationName };
+  }
+
+  if (name === 'read_webpage') {
+    const url = String(args.url ?? '').trim();
+    if (!/^https?:\/\//.test(url)) return { error: 'invalid url' };
+    try {
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 12_000);
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'NovaAssistant/1.0 (+personal use)' },
+      });
+      clearTimeout(timeout);
+      if (!res.ok) return { error: `HTTP ${res.status}` };
+      const html = await res.text();
+      const text = html
+        .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+        .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+        .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
+        .replace(/<header[\s\S]*?<\/header>/gi, ' ')
+        .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/&nbsp;/g, ' ')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&#39;|&apos;/g, "'")
+        .replace(/&quot;/g, '"')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 5000);
+      if (!text) return { error: 'page had no readable text' };
+      return { url, content: text, truncated: html.length > 5000 };
+    } catch (err) {
+      return { error: `fetch failed: ${err instanceof Error ? err.message : 'unknown'}` };
+    }
   }
 
   if (name === 'set_reminder') {

@@ -5,6 +5,7 @@ import {
   FileText,
   HeartPulse,
   MessageSquare,
+  Pin,
   Plus,
   Search,
   Settings,
@@ -30,6 +31,7 @@ interface SidebarProps {
   onSelectConversation: (id: string) => void;
   onNewConversation: () => void;
   onDeleteConversation: (id: string) => void;
+  onTogglePin: (id: string) => void;
   onStartTemplate: (template: ConversationTemplate) => void;
   onNavigate: (view: ActiveView) => void;
 }
@@ -48,18 +50,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onSelectConversation,
   onNewConversation,
   onDeleteConversation,
+  onTogglePin,
   onStartTemplate,
   onNavigate,
 }) => {
   const [search, setSearch] = useState('');
   const [showTemplates, setShowTemplates] = useState(false);
 
-  const filteredConversations = conversations.filter((c) => {
-    const q = search.trim().toLowerCase();
-    if (!q) return true;
-    if (c.title.toLowerCase().includes(q)) return true;
-    return c.messages.some((m) => m.text.toLowerCase().includes(q));
-  });
+  const filteredConversations = conversations
+    .filter((c) => {
+      const q = search.trim().toLowerCase();
+      if (!q) return true;
+      if (c.title.toLowerCase().includes(q)) return true;
+      return c.messages.some((m) => m.text.toLowerCase().includes(q));
+    })
+    .sort((a, b) => {
+      if (!!a.pinned === !!b.pinned) return b.updatedAt - a.updatedAt;
+      return a.pinned ? -1 : 1;
+    });
 
   const navItems: Array<{
     id: ActiveView;
@@ -243,6 +251,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
               >
                 <MessageSquare className="w-4 h-4 shrink-0 opacity-70" />
                 <span className="flex-1 truncate font-medium">{conv.title}</span>
+                <button
+                  type="button"
+                  title={conv.pinned ? 'Unpin' : 'Pin conversation'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onTogglePin(conv.id);
+                  }}
+                  className={`${conv.pinned ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'} p-1 rounded hover:bg-black/10 transition-opacity cursor-pointer`}
+                >
+                  <Pin
+                    className="w-3.5 h-3.5"
+                    fill={conv.pinned ? 'currentColor' : 'none'}
+                  />
+                </button>
                 {conversations.length > 1 && (
                   <button
                     type="button"

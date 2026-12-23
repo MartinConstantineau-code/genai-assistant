@@ -26,6 +26,7 @@ export interface Conversation {
   updatedAt: number;
   instructions?: string;
   templateId?: string;
+  pinned?: boolean;
   messages: ChatMessage[];
 }
 

@@ -72,6 +72,25 @@ function createEmptyConversation(overrides?: Partial<Conversation>): Conversatio
   };
 }
 
+/** Strips conversational filler so auto-titles reflect the actual topic. */
+export function smartTitle(text: string): string {
+  let t = text.trim().replace(/\s+/g, ' ');
+  t = t.replace(
+    /^(hey|hi|hello|ok|okay|yo)?\s*nova[,!?\s]*/i,
+    ''
+  );
+  t = t.replace(
+    /^(please\s+)?(can|could|would|will)\s+you\s+(please\s+)?/i,
+    ''
+  );
+  t = t.replace(/^(tell me|explain|describe|show me)\s+(about\s+)?/i, '');
+  t = t.replace(/^(what|what's|whats)\s+(is|are)\s+(the\s+)?/i, '');
+  t = t.trim();
+  if (!t) t = text.trim();
+  if (t.length > 40) t = t.slice(0, 40).trimEnd() + '…';
+  return t.charAt(0).toUpperCase() + t.slice(1);
+}
+
 function stripMarkdownForSpeech(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, ' code block ')
@@ -84,6 +103,7 @@ function stripMarkdownForSpeech(text: string): string {
 }
 
 export function App() {
+  const handleSendMessageRef = React.useRef<((text: string, image?: string) => void) | null>(null);
   const [settings, setSettings] = useState<NovaSettings>(() => loadSettings());
   const [conversations, setConversations] = useState<Conversation[]>(() => {
     const loaded = loadConversations();
@@ -396,7 +416,7 @@ export function App() {
       const isFirstMessage = activeConversation.messages.length === 0;
       const autoTitle =
         isFirstMessage && activeConversation.title === 'New chat'
-          ? (text || 'Photo chat').slice(0, 40)
+          ? smartTitle(text || 'Photo chat')
           : activeConversation.title;
 
       // Update UI immediately with user's message
@@ -523,8 +543,12 @@ export function App() {
           },
           onDone: ({ actions, toolsUsed, webSources }) => {
             streamFinished = true;
+            let generatedImage: string | undefined;
             for (const action of actions ?? []) {
-              if (action.type === 'remember' && action.fact) {
+              if (action.type === 'generated_image' && action.dataUrl) {
+                generatedImage = action.dataUrl;
+                unlockAchievement('image_first');
+              } else if (action.type === 'remember' && action.fact) {
                 handleAddMemory(action.fact);
                 showToast(`Remembered: "${action.fact}"`);
               } else if (action.type === 'forget' && action.query) {
@@ -537,6 +561,7 @@ export function App() {
             patchAssistant({
               webSources: webSources.length > 0 ? webSources : undefined,
               toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+              ...(generatedImage ? { imageDataUrl: generatedImage } : {}),
             });
             if (!streamedText.trim()) {
               patchAssistant({ text: 'Done.' });
@@ -573,6 +598,92 @@ export function App() {
       speakText,
     ]
   );
+
+  handleSendMessageRef.current = (text: string, image?: string) => {
+    void handleSendMessage(text, image);
+  };
+
+
+  const handleForkConversation = useCallback(
+    (messageId: string) => {
+      if (!activeConversation) return;
+      const idx = activeConversation.messages.findIndex((m) => m.id === messageId);
+      if (idx < 0) return;
+      const fork = createEmptyConversation({
+        title: `Fork: ${activeConversation.title}`.slice(0, 48),
+        instructions: activeConversation.instructions,
+        messages: activeConversation.messages.slice(0, idx + 1),
+      });
+      setConversations((prev) => [fork, ...prev]);
+      setActiveConvId(fork.id);
+      showToast('Conversation forked');
+    },
+    [activeConversation, showToast]
+  );
+
+  const handleTogglePin = useCallback((id: string) => {
+    setConversations((prev) =>
+      prev.map((c) => (c.id === id ? { ...c, pinned: !c.pinned } : c))
+    );
+  }, []);
+
+  const handleSetInstructions = useCallback((id: string, instructions: string) => {
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === id ? { ...c, instructions: instructions.trim() || undefined } : c
+      )
+    );
+  }, []);
+
+  const handleExportMarkdown = useCallback(() => {
+    if (!activeConversation) return;
+    const lines: string[] = [
+      `# ${activeConversation.title}`,
+      '',
+      `_Exported from Nova on ${new Date().toLocaleString()}_`,
+      '',
+    ];
+    for (const m of activeConversation.messages) {
+      const who = m.role === 'user' ? 'You' : settings.assistantName || 'Nova';
+      lines.push(`**${who}** — ${new Date(m.createdAt).toLocaleString()}`);
+      lines.push('');
+      lines.push(m.text || (m.imageDataUrl ? '[image]' : ''));
+      lines.push('');
+    }
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeConversation.title.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [activeConversation, settings.assistantName]);
+
+  const handleRegenerate = useCallback(() => {
+    if (!activeConversation || isSending) return;
+    const msgs = activeConversation.messages;
+    const lastAssistantIdx = [...msgs].reverse().findIndex((m) => m.role === 'assistant' && !m.error);
+    if (lastAssistantIdx < 0) return;
+    const assistantPos = msgs.length - 1 - lastAssistantIdx;
+    // find the user message that prompted it
+    let userPos = assistantPos - 1;
+    while (userPos >= 0 && msgs[userPos].role !== 'user') userPos--;
+    if (userPos < 0) return;
+    const prompt = msgs[userPos].text;
+    const image = msgs[userPos].imageDataUrl;
+    // drop the assistant reply AND the user prompt (resend re-adds it)
+    setConversations((prev) =>
+      prev.map((c) =>
+        c.id === activeConversation.id
+          ? { ...c, messages: c.messages.filter((_, i) => i !== assistantPos && i !== userPos) }
+          : c
+      )
+    );
+    // defer so state settles — handleSendMessage reads activeConversation
+    window.setTimeout(() => {
+      void handleSendMessageRef.current?.(prompt, image);
+    }, 50);
+  }, [activeConversation, isSending]);
 
   const handleExportBackup = useCallback(() => {
     const json = exportAllBackup();
@@ -632,6 +743,7 @@ export function App() {
         }}
         onNewConversation={handleNewConversation}
         onDeleteConversation={handleDeleteConversation}
+        onTogglePin={handleTogglePin}
         onStartTemplate={handleStartTemplate}
         onNavigate={(view) => setActiveView(view)}
       />
@@ -651,6 +763,12 @@ export function App() {
             onRenameConversation={handleRenameConversation}
             onSendMessage={handleSendMessage}
             onToggleStar={(msgId) => handleToggleStar(activeConversation.id, msgId)}
+            onForkMessage={handleForkConversation}
+            onRegenerate={handleRegenerate}
+            onExportMarkdown={handleExportMarkdown}
+            onSetInstructions={(instructions) =>
+              handleSetInstructions(activeConversation.id, instructions)
+            }
             onSpeakText={speakText}
             onVoiceUsed={() => unlockAchievement('voice_first')}
           />
