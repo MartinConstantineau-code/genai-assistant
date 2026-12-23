@@ -548,7 +548,10 @@ export function App() {
             streamFinished = true;
             let generatedImage: string | undefined;
             for (const action of actions ?? []) {
-              if (action.type === 'generated_image' && action.dataUrl) {
+              if (action.type === 'open_url' && action.url) {
+                window.open(action.url, '_self');
+                showToast(action.label ?? 'Opening…');
+              } else if (action.type === 'generated_image' && action.dataUrl) {
                 generatedImage = action.dataUrl;
                 unlockAchievement('image_first');
               } else if (action.type === 'remember' && action.fact) {

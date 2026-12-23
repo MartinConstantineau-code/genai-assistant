@@ -70,6 +70,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.DrawerValue
+import ca.dutiva.nova.data.NovaConversation
 import ca.dutiva.nova.data.NovaDocument
 import ca.dutiva.nova.data.NovaMessage
 import ca.dutiva.nova.data.NovaMood
@@ -85,6 +95,17 @@ private enum class NovaTab(val label: String) {
     Settings("Settings"),
 }
 
+fun smartTitle(text: String): String {
+    var t = text.trim().replace(Regex("\\s+"), " ")
+    t = t.replace(Regex("^(hey|hi|hello|ok|okay|yo)?\\s*nova[,!?\\s]*", RegexOption.IGNORE_CASE), "")
+    t = t.replace(Regex("^(please\\s+)?(can|could|would|will)\\s+you\\s+(please\\s+)?", RegexOption.IGNORE_CASE), "")
+    t = t.replace(Regex("^(tell me|explain|describe|show me)\\s+(about\\s+)?", RegexOption.IGNORE_CASE), "")
+    t = t.trim()
+    if (t.isEmpty()) t = text.trim()
+    if (t.length > 40) t = t.take(40).trimEnd() + "…"
+    return t.replaceFirstChar { it.uppercase() }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NovaApp() {
@@ -93,7 +114,31 @@ fun NovaApp() {
     val scope = rememberCoroutineScope()
 
     var currentTab by remember { mutableStateOf(NovaTab.Chat) }
-    val messages = remember { mutableStateListOf<NovaMessage>().apply { addAll(repo.loadMessages()) } }
+
+    // Conversations — sync-compatible with the web client.
+    val conversations = remember {
+        mutableStateListOf<NovaConversation>().apply {
+            val loaded = repo.loadConversations()
+            if (loaded.isNotEmpty()) {
+                addAll(loaded)
+            } else {
+                // migrate legacy flat message history, if any
+                val legacy = repo.loadMessages()
+                val now = System.currentTimeMillis()
+                add(
+                    NovaConversation(
+                        id = "conv_${now}",
+                        title = if (legacy.isEmpty()) "New chat" else smartTitle(legacy.first().text),
+                        createdAt = now,
+                        updatedAt = now,
+                        messages = legacy,
+                    )
+                )
+            }
+        }
+    }
+    var activeConvId by remember { mutableStateOf(conversations.firstOrNull()?.id ?: "") }
+
     val memories = remember { mutableStateListOf<String>().apply { addAll(repo.loadMemories()) } }
     val documents = remember { mutableStateListOf<NovaDocument>().apply { addAll(repo.loadDocuments()) } }
     val moods = remember { mutableStateListOf<NovaMood>().apply { addAll(repo.loadMoods()) } }
@@ -102,7 +147,51 @@ fun NovaApp() {
     var webSearch by remember { mutableStateOf(repo.webSearch) }
     var assistantName by remember { mutableStateOf(repo.assistantName) }
     var serverUrl by remember { mutableStateOf(repo.serverUrl) }
+    var syncCode by remember { mutableStateOf(repo.userId) }
     var isSending by remember { mutableStateOf(false) }
+
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+
+    val activeConv = conversations.firstOrNull { it.id == activeConvId } ?: conversations.firstOrNull()
+
+    fun persistConversations() {
+        repo.saveConversations(conversations.toList())
+    }
+
+    fun updateConversation(id: String, transform: (NovaConversation) -> NovaConversation) {
+        val idx = conversations.indexOfFirst { it.id == id }
+        if (idx >= 0) {
+            conversations[idx] = transform(conversations[idx])
+            persistConversations()
+        }
+    }
+
+    fun newConversation() {
+        val now = System.currentTimeMillis()
+        val conv = NovaConversation(
+            id = "conv_${now}_${(1000..9999).random()}",
+            title = "New chat",
+            createdAt = now,
+            updatedAt = now,
+        )
+        conversations.add(0, conv)
+        activeConvId = conv.id
+        currentTab = NovaTab.Chat
+        persistConversations()
+    }
+
+    fun pushSync() {
+        scope.launch {
+            val merged = repo.syncConversations(conversations.toList(), memories.toList())
+            if (merged != null) {
+                val (convs, mems) = merged
+                conversations.clear()
+                conversations.addAll(convs)
+                memories.clear(); memories.addAll(mems); repo.saveMemories(memories)
+                persistConversations()
+            }
+        }
+    }
 
     // Native Android Text-to-Speech
     var tts by remember { mutableStateOf<TextToSpeech?>(null) }
@@ -119,34 +208,88 @@ fun NovaApp() {
         }
     }
 
-    // Sync memories/moods/documents with the server on startup.
+    // Notification channel + permission
+    DisposableEffect(context) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        nm?.createNotificationChannel(
+            NotificationChannel("nova_reminders", "Nova reminders", NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            androidx.core.app.ActivityCompat.requestPermissions(
+                context as android.app.Activity,
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                42,
+            )
+        }
+        onDispose { }
+    }
+
+    // Poll for fired reminders/routine results every 60s while the app is open.
     androidx.compose.runtime.LaunchedEffect(Unit) {
-        val merged = repo.syncPersonalData(memories.toList(), moods.toList(), documents.toList())
+        while (true) {
+            val items = repo.pollNotifications()
+            val nm = context.getSystemService(NotificationManager::class.java)
+            items.forEachIndexed { i, (title, body) ->
+                runCatching {
+                    val notif = androidx.core.app.NotificationCompat.Builder(context, "nova_reminders")
+                        .setSmallIcon(android.R.drawable.ic_dialog_info)
+                        .setContentTitle(title)
+                        .setContentText(body.take(200))
+                        .setStyle(androidx.core.app.NotificationCompat.BigTextStyle().bigText(body))
+                        .setAutoCancel(true)
+                        .build()
+                    nm?.notify((System.currentTimeMillis() % 100000).toInt() + i, notif)
+                }
+            }
+            kotlinx.coroutines.delay(60_000)
+        }
+    }
+
+    // Sync on startup + when conversations change (debounced by count).
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val merged = repo.syncConversations(conversations.toList(), memories.toList())
         if (merged != null) {
-            val (mem, mo, docs) = merged
-            memories.clear(); memories.addAll(mem); repo.saveMemories(memories)
-            moods.clear(); moods.addAll(mo); repo.saveMoods(moods)
-            documents.clear(); documents.addAll(docs); repo.saveDocuments(documents)
+            val (convs, mems) = merged
+            conversations.clear()
+            conversations.addAll(convs)
+            memories.clear(); memories.addAll(mems); repo.saveMemories(memories)
+            persistConversations()
         }
     }
 
     fun sendPrompt(prompt: String) {
         val trimmed = prompt.trim()
+        val conv = activeConv ?: return
         if (trimmed.isEmpty() || isSending) return
-        val historySnapshot = messages.toList()
-        messages.add(NovaMessage("u_${System.currentTimeMillis()}", "user", trimmed))
+        val convId = conv.id
+        val historySnapshot = conv.messages
+        val now = System.currentTimeMillis()
+        val userMsg = NovaMessage("u_${now}", "user", trimmed, createdAt = now)
+
+        val isFirst = conv.messages.isEmpty()
+        updateConversation(convId) { c ->
+            c.copy(
+                title = if (isFirst && c.title == "New chat") smartTitle(trimmed) else c.title,
+                updatedAt = now,
+                messages = c.messages + userMsg,
+            )
+        }
 
         val (ragBlock, sources) = repo.retrieveRelevantDocs(trimmed, documents)
         isSending = true
 
-        val shellId = "a_${System.currentTimeMillis()}"
-        messages.add(NovaMessage(id = shellId, role = "assistant", text = "", sources = sources))
-        repo.saveMessages(messages)
+        val shellId = "a_${now}"
+        updateConversation(convId) { c ->
+            c.copy(messages = c.messages + NovaMessage(id = shellId, role = "assistant", text = "", sources = sources, createdAt = System.currentTimeMillis()))
+        }
 
-        fun patchShell(newText: String) {
-            val idx = messages.indexOfFirst { it.id == shellId }
-            if (idx >= 0) {
-                messages[idx] = messages[idx].copy(text = messages[idx].text + newText)
+        fun patchShell(fragment: String) {
+            val c = conversations.firstOrNull { it.id == convId } ?: return
+            val msgIdx = c.messages.indexOfFirst { it.id == shellId }
+            if (msgIdx >= 0) {
+                val updated = c.messages.toMutableList()
+                updated[msgIdx] = updated[msgIdx].copy(text = updated[msgIdx].text + fragment)
+                updateConversation(convId) { it.copy(messages = updated) }
             }
         }
 
@@ -170,143 +313,239 @@ fun NovaApp() {
                     repo.saveMoods(moods)
                 }
 
-                val idx = messages.indexOfFirst { it.id == shellId }
-                if (idx >= 0 && messages[idx].text.isBlank()) {
-                    messages[idx] = messages[idx].copy(text = res.text)
+                val c = conversations.firstOrNull { it.id == convId }
+                val idx = c?.messages?.indexOfFirst { it.id == shellId } ?: -1
+                if (c != null && idx >= 0 && c.messages[idx].text.isBlank()) {
+                    val updated = c.messages.toMutableList()
+                    updated[idx] = updated[idx].copy(text = res.text)
+                    updateConversation(convId) { it.copy(messages = updated) }
                 }
-                repo.saveMessages(messages)
+                persistConversations()
+
+                // Deep-link actions (draft SMS, dialer)
+                res.openUrls.forEach { url ->
+                    runCatching {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                    }
+                }
+
                 if (speakReplies) {
-                    val finalText = messages.getOrNull(idx)?.text ?: res.text
+                    val finalText = conversations.firstOrNull { it.id == convId }
+                        ?.messages?.firstOrNull { it.id == shellId }?.text ?: res.text
                     tts?.speak(finalText, TextToSpeech.QUEUE_FLUSH, null, "nova_reply")
                 }
+                pushSync()
             } catch (err: Exception) {
-                val idx = messages.indexOfFirst { it.id == shellId }
-                if (idx >= 0) {
-                    messages[idx] = messages[idx].copy(
+                val c = conversations.firstOrNull { it.id == convId }
+                val idx = c?.messages?.indexOfFirst { it.id == shellId } ?: -1
+                if (c != null && idx >= 0) {
+                    val updated = c.messages.toMutableList()
+                    updated[idx] = updated[idx].copy(
                         text = err.message ?: "Unable to reach Nova server.",
                         isError = true,
                     )
+                    updateConversation(convId) { it.copy(messages = updated) }
                 }
-                repo.saveMessages(messages)
+                persistConversations()
             } finally {
                 isSending = false
             }
         }
     }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize().imePadding(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        when (currentTab) {
-                            NovaTab.Chat -> assistantName
-                            NovaTab.Docs -> "Documents"
-                            NovaTab.Memory -> "$assistantName's memory"
-                            NovaTab.Mood -> "Wellbeing"
-                            NovaTab.Settings -> "Settings"
-                        }
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                ),
-                actions = {
-                    if (currentTab == NovaTab.Chat) {
-                        IconButton(onClick = {
-                            speakReplies = !speakReplies
-                            repo.speakReplies = speakReplies
-                            if (!speakReplies) tts?.stop()
-                        }) {
-                            Icon(
-                                imageVector = if (speakReplies) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
-                                contentDescription = "Toggle speech",
-                            )
-                        }
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Conversations", style = MaterialTheme.typography.titleMedium)
+                    IconButton(onClick = {
+                        newConversation()
+                        scope.launch { drawerState.close() }
+                    }) {
+                        Icon(Icons.Default.Add, contentDescription = "New chat")
                     }
-                },
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                val tabs = listOf(
-                    NovaTab.Chat to Icons.Default.ChatBubbleOutline,
-                    NovaTab.Docs to Icons.Default.Description,
-                    NovaTab.Memory to Icons.Default.Psychology,
-                    NovaTab.Mood to Icons.Default.FavoriteBorder,
-                    NovaTab.Settings to Icons.Default.Settings,
-                )
-                tabs.forEach { (tab, icon) ->
-                    NavigationBarItem(
-                        selected = currentTab == tab,
-                        onClick = { currentTab = tab },
-                        icon = { Icon(icon, contentDescription = tab.label) },
-                        label = { Text(tab.label) },
-                    )
+                }
+                HorizontalDivider()
+                LazyColumn {
+                    items(
+                        conversations.sortedWith(compareByDescending<NovaConversation> { it.pinned }.thenByDescending { it.updatedAt }),
+                        key = { it.id },
+                    ) { conv ->
+                        NavigationDrawerItem(
+                            label = { Text(conv.title, maxLines = 1) },
+                            selected = conv.id == activeConvId,
+                            onClick = {
+                                activeConvId = conv.id
+                                currentTab = NovaTab.Chat
+                                scope.launch { drawerState.close() }
+                            },
+                            icon = {
+                                Icon(
+                                    Icons.Default.ChatBubbleOutline,
+                                    contentDescription = null,
+                                )
+                            },
+                            badge = {
+                                Row {
+                                    IconButton(onClick = {
+                                        updateConversation(conv.id) { it.copy(pinned = !it.pinned) }
+                                    }) {
+                                        Icon(
+                                            Icons.Default.PushPin,
+                                            contentDescription = "Pin",
+                                            tint = if (conv.pinned) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f),
+                                        )
+                                    }
+                                    if (conversations.size > 1) {
+                                        IconButton(onClick = {
+                                            conversations.removeAll { it.id == conv.id }
+                                            if (conversations.isEmpty()) newConversation()
+                                            if (activeConvId == conv.id) {
+                                                activeConvId = conversations.firstOrNull()?.id ?: ""
+                                            }
+                                            persistConversations()
+                                        }) {
+                                            Icon(Icons.Default.DeleteOutline, contentDescription = "Delete")
+                                        }
+                                    }
+                                }
+                            },
+                        )
+                    }
                 }
             }
         },
-    ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            when (currentTab) {
-                NovaTab.Chat -> ChatTab(
-                    messages = messages,
-                    isSending = isSending,
-                    onSend = ::sendPrompt,
-                )
-                NovaTab.Docs -> DocsTab(
-                    documents = documents,
-                    onAdd = { name, content ->
-                        documents.removeAll { it.name == name }
-                        documents.add(0, NovaDocument(name, content))
-                        repo.saveDocuments(documents)
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize().imePadding(),
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            when (currentTab) {
+                                NovaTab.Chat -> activeConv?.title ?: assistantName
+                                NovaTab.Docs -> "Documents"
+                                NovaTab.Memory -> "$assistantName's memory"
+                                NovaTab.Mood -> "Wellbeing"
+                                NovaTab.Settings -> "Settings"
+                            }
+                        )
                     },
-                    onDelete = { name ->
-                        documents.removeAll { it.name == name }
-                        repo.saveDocuments(documents)
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                            Icon(Icons.Default.Menu, contentDescription = "Conversations")
+                        }
                     },
-                )
-                NovaTab.Memory -> MemoryTab(
-                    memories = memories,
-                    onAdd = { fact ->
-                        memories.add(fact)
-                        repo.saveMemories(memories)
-                    },
-                    onDelete = { idx ->
-                        memories.removeAt(idx)
-                        repo.saveMemories(memories)
-                    },
-                )
-                NovaTab.Mood -> MoodTab(
-                    moods = moods,
-                    onLog = { level, note ->
-                        moods.add(NovaMood(System.currentTimeMillis(), level, note))
-                        repo.saveMoods(moods)
-                    },
-                )
-                NovaTab.Settings -> SettingsTab(
-                    assistantName = assistantName,
-                    serverUrl = serverUrl,
-                    webSearch = webSearch,
-                    speakReplies = speakReplies,
-                    onAssistantNameChange = {
-                        assistantName = it
-                        repo.assistantName = it
-                    },
-                    onServerUrlChange = {
-                        serverUrl = it
-                        repo.serverUrl = it
-                    },
-                    onWebSearchChange = {
-                        webSearch = it
-                        repo.webSearch = it
-                    },
-                    onSpeakRepliesChange = {
-                        speakReplies = it
-                        repo.speakReplies = it
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    ),
+                    actions = {
+                        if (currentTab == NovaTab.Chat) {
+                            IconButton(onClick = {
+                                speakReplies = !speakReplies
+                                repo.speakReplies = speakReplies
+                                if (!speakReplies) tts?.stop()
+                            }) {
+                                Icon(
+                                    imageVector = if (speakReplies) Icons.Default.VolumeUp else Icons.Default.VolumeOff,
+                                    contentDescription = "Toggle speech",
+                                )
+                            }
+                        }
                     },
                 )
+            },
+            bottomBar = {
+                NavigationBar {
+                    val tabs = listOf(
+                        NovaTab.Chat to Icons.Default.ChatBubbleOutline,
+                        NovaTab.Docs to Icons.Default.Description,
+                        NovaTab.Memory to Icons.Default.Psychology,
+                        NovaTab.Mood to Icons.Default.FavoriteBorder,
+                        NovaTab.Settings to Icons.Default.Settings,
+                    )
+                    tabs.forEach { (tab, icon) ->
+                        NavigationBarItem(
+                            selected = currentTab == tab,
+                            onClick = { currentTab = tab },
+                            icon = { Icon(icon, contentDescription = tab.label) },
+                            label = { Text(tab.label) },
+                        )
+                    }
+                }
+            },
+        ) { innerPadding ->
+            Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+                when (currentTab) {
+                    NovaTab.Chat -> ChatTab(
+                        messages = activeConv?.messages ?: emptyList(),
+                        isSending = isSending,
+                        onSend = ::sendPrompt,
+                    )
+                    NovaTab.Docs -> DocsTab(
+                        documents = documents,
+                        onAdd = { name, content ->
+                            documents.removeAll { it.name == name }
+                            documents.add(0, NovaDocument(name, content))
+                            repo.saveDocuments(documents)
+                        },
+                        onDelete = { name ->
+                            documents.removeAll { it.name == name }
+                            repo.saveDocuments(documents)
+                        },
+                    )
+                    NovaTab.Memory -> MemoryTab(
+                        memories = memories,
+                        onAdd = { fact ->
+                            memories.add(fact)
+                            repo.saveMemories(memories)
+                        },
+                        onDelete = { idx ->
+                            memories.removeAt(idx)
+                            repo.saveMemories(memories)
+                        },
+                    )
+                    NovaTab.Mood -> MoodTab(
+                        moods = moods,
+                        onLog = { level, note ->
+                            moods.add(NovaMood(System.currentTimeMillis(), level, note))
+                            repo.saveMoods(moods)
+                        },
+                    )
+                    NovaTab.Settings -> SettingsTab(
+                        assistantName = assistantName,
+                        serverUrl = serverUrl,
+                        webSearch = webSearch,
+                        speakReplies = speakReplies,
+                        syncCode = syncCode,
+                        onAssistantNameChange = {
+                            assistantName = it
+                            repo.assistantName = it
+                        },
+                        onServerUrlChange = {
+                            serverUrl = it
+                            repo.serverUrl = it
+                        },
+                        onWebSearchChange = {
+                            webSearch = it
+                            repo.webSearch = it
+                        },
+                        onSpeakRepliesChange = {
+                            speakReplies = it
+                            repo.speakReplies = it
+                        },
+                        onSyncCodeChange = {
+                            syncCode = it
+                            if (it.isNotBlank()) repo.userId = it
+                        },
+                    )
+                }
             }
         }
     }
@@ -606,10 +845,12 @@ private fun SettingsTab(
     serverUrl: String,
     webSearch: Boolean,
     speakReplies: Boolean,
+    syncCode: String,
     onAssistantNameChange: (String) -> Unit,
     onServerUrlChange: (String) -> Unit,
     onWebSearchChange: (Boolean) -> Unit,
     onSpeakRepliesChange: (Boolean) -> Unit,
+    onSyncCodeChange: (String) -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -645,5 +886,12 @@ private fun SettingsTab(
             Text("Web search grounding")
             Switch(checked = webSearch, onCheckedChange = onWebSearchChange)
         }
+        OutlinedTextField(
+            value = syncCode,
+            onValueChange = onSyncCodeChange,
+            label = { Text("Sync code — copy the same code on every device to pair them") },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+        )
     }
 }

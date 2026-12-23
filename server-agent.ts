@@ -282,6 +282,30 @@ export const AGENT_TOOL_DEFS = [
     },
   },
   {
+    name: 'draft_message',
+    description:
+      'Opens the user messaging app with a pre-filled draft SMS to a phone number or contact. Use when the user asks to text/message someone.',
+    parameters: {
+      type: 'object',
+      properties: {
+        recipient: { type: 'string', description: 'Phone number or contact name.' },
+        message: { type: 'string', description: 'The drafted message text.' },
+      },
+      required: ['recipient', 'message'],
+    },
+  },
+  {
+    name: 'call_contact',
+    description: 'Opens the phone dialer pre-filled with a number. The user still presses call themselves.',
+    parameters: {
+      type: 'object',
+      properties: {
+        recipient: { type: 'string', description: 'Phone number or contact name to dial.' },
+      },
+      required: ['recipient'],
+    },
+  },
+  {
     name: 'set_location',
     description: 'Stores the user location for weather and briefings.',
     parameters: {
@@ -353,6 +377,11 @@ export async function executeAgentTool(
     state.locationName = geo.name + (geo.country ? `, ${geo.country}` : '');
     store.write(userId, state);
     return { status: 'location stored', location: state.locationName };
+  }
+
+  if (name === 'draft_message' || name === 'call_contact') {
+    // handled in server.ts — needs client-action emission
+    return null;
   }
 
   if (name === 'read_webpage') {

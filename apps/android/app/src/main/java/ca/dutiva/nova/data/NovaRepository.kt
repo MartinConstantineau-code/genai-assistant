@@ -19,6 +19,17 @@ data class NovaMessage(
     val text: String,
     val sources: List<String> = emptyList(),
     val isError: Boolean = false,
+    val createdAt: Long = 0L,
+)
+
+data class NovaConversation(
+    val id: String,
+    val title: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val pinned: Boolean = false,
+    val instructions: String? = null,
+    val messages: List<NovaMessage> = emptyList(),
 )
 
 data class NovaDocument(
@@ -37,6 +48,7 @@ data class NovaChatResult(
     val rememberedFacts: List<String>,
     val forgottenQueries: List<String>,
     val loggedMoods: List<Pair<Int, String>>,
+    val openUrls: List<String> = emptyList(),
 )
 
 class NovaRepository(context: Context) {
@@ -200,6 +212,170 @@ class NovaRepository(context: Context) {
         prefs.edit().putString("messages", arr.toString()).apply()
     }
 
+    // ---- Conversations (sync-compatible with the web client) -------------------
+
+    fun loadConversations(): List<NovaConversation> {
+        val raw = prefs.getString("conversations", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) {
+                val obj = arr.getJSONObject(it)
+                val msgsArr = obj.optJSONArray("messages") ?: JSONArray()
+                val msgs = List(msgsArr.length()) { mi ->
+                    val m = msgsArr.getJSONObject(mi)
+                    NovaMessage(
+                        id = m.getString("id"),
+                        role = m.getString("role"),
+                        text = m.getString("text"),
+                        isError = m.optBoolean("error", m.optBoolean("isError", false)),
+                        createdAt = m.optLong("createdAt", 0L),
+                    )
+                }
+                NovaConversation(
+                    id = obj.getString("id"),
+                    title = obj.getString("title"),
+                    createdAt = obj.getLong("createdAt"),
+                    updatedAt = obj.getLong("updatedAt"),
+                    pinned = obj.optBoolean("pinned", false),
+                    instructions = obj.optString("instructions").takeIf { s -> s.isNotBlank() },
+                    messages = msgs,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveConversations(list: List<NovaConversation>) {
+        val arr = JSONArray()
+        list.take(100).forEach { c ->
+            val msgs = JSONArray()
+            c.messages.takeLast(200).forEach { m ->
+                msgs.put(
+                    JSONObject()
+                        .put("id", m.id)
+                        .put("role", m.role)
+                        .put("text", m.text)
+                        .put("createdAt", if (m.createdAt > 0) m.createdAt else System.currentTimeMillis())
+                        .put("error", m.isError)
+                )
+            }
+            arr.put(
+                JSONObject()
+                    .put("id", c.id)
+                    .put("title", c.title)
+                    .put("createdAt", c.createdAt)
+                    .put("updatedAt", c.updatedAt)
+                    .put("pinned", c.pinned)
+                    .apply { c.instructions?.let { put("instructions", it) } }
+                    .put("messages", msgs)
+            )
+        }
+        prefs.edit().putString("conversations", arr.toString()).apply()
+    }
+
+    /** Full sync push including conversations; adopts the merged state.
+     *  Returns merged conversations, or null when offline. */
+    suspend fun syncConversations(
+        conversations: List<NovaConversation>,
+        memories: List<String>,
+    ): Pair<List<NovaConversation>, List<String>>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject()
+            val convArr = JSONArray()
+            conversations.forEach { c ->
+                val msgs = JSONArray()
+                c.messages.takeLast(200).forEach { m ->
+                    msgs.put(
+                        JSONObject()
+                            .put("id", m.id)
+                            .put("role", m.role)
+                            .put("text", m.text)
+                            .put("createdAt", if (m.createdAt > 0) m.createdAt else System.currentTimeMillis())
+                            .put("error", m.isError)
+                    )
+                }
+                convArr.put(
+                    JSONObject()
+                        .put("id", c.id)
+                        .put("title", c.title)
+                        .put("createdAt", c.createdAt)
+                        .put("updatedAt", c.updatedAt)
+                        .put("pinned", c.pinned)
+                        .apply { c.instructions?.let { put("instructions", it) } }
+                        .put("messages", msgs)
+                )
+            }
+            payload.put("conversations", convArr)
+            val memArr = JSONArray()
+            memories.forEach { memArr.put(it) }
+            payload.put("memories", memArr)
+
+            val conn = (URL("${serverUrl.trimEnd('/')}/api/sync/push").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-nova-user", userId)
+                connectTimeout = 15_000
+                readTimeout = 25_000
+                doOutput = true
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+            val state = JSONObject(body).getJSONObject("state")
+
+            val mergedConvs = runCatching {
+                val arr = state.optJSONArray("conversations") ?: JSONArray()
+                List(arr.length()) {
+                    val obj = arr.getJSONObject(it)
+                    val msgsArr = obj.optJSONArray("messages") ?: JSONArray()
+                    val msgs = List(msgsArr.length()) { mi ->
+                        val m = msgsArr.getJSONObject(mi)
+                        NovaMessage(
+                            id = m.getString("id"),
+                            role = m.getString("role"),
+                            text = m.getString("text"),
+                            isError = m.optBoolean("error", false),
+                            createdAt = m.optLong("createdAt", 0L),
+                        )
+                    }
+                    NovaConversation(
+                        id = obj.getString("id"),
+                        title = obj.getString("title"),
+                        createdAt = obj.getLong("createdAt"),
+                        updatedAt = obj.getLong("updatedAt"),
+                        pinned = obj.optBoolean("pinned", false),
+                        instructions = obj.optString("instructions").takeIf { s -> s.isNotBlank() },
+                        messages = msgs,
+                    )
+                }.sortedByDescending { it.updatedAt }
+            }.getOrDefault(conversations)
+
+            val mergedMems = runCatching {
+                val arr = state.optJSONArray("memories") ?: JSONArray()
+                List(arr.length()) { arr.getString(it) }
+            }.getOrDefault(memories)
+
+            Pair(mergedConvs, mergedMems)
+        }.getOrNull()
+    }
+
+    /** Polls due notifications; server marks them delivered. */
+    suspend fun pollNotifications(): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val conn = (URL("${serverUrl.trimEnd('/')}/api/notifications").openConnection() as HttpURLConnection).apply {
+                setRequestProperty("x-nova-user", userId)
+                connectTimeout = 10_000
+                readTimeout = 15_000
+            }
+            if (conn.responseCode !in 200..299) return@runCatching emptyList()
+            val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+            val arr = JSONObject(body).optJSONArray("notifications") ?: JSONArray()
+            List(arr.length()) {
+                val n = arr.getJSONObject(it)
+                n.optString("title", "Nova") to n.optString("body", "")
+            }
+        }.getOrDefault(emptyList())
+    }
+
     // ---- Sync ----------------------------------------------------------------
 
     var userId: String
@@ -350,6 +526,7 @@ class NovaRepository(context: Context) {
         val remembered = mutableListOf<String>()
         val forgotten = mutableListOf<String>()
         val loggedMoods = mutableListOf<Pair<Int, String>>()
+        val openUrls = mutableListOf<String>()
         var dataLine = StringBuilder()
 
         fun dispatch(jsonText: String) {
@@ -368,6 +545,7 @@ class NovaRepository(context: Context) {
                             "remember" -> act.optString("fact").takeIf { it.isNotBlank() }?.let { remembered.add(it) }
                             "forget" -> act.optString("query").takeIf { it.isNotBlank() }?.let { forgotten.add(it) }
                             "log_mood" -> loggedMoods.add(act.optInt("mood", 3) to act.optString("note", ""))
+                            "open_url" -> act.optString("url").takeIf { it.isNotBlank() }?.let { openUrls.add(it) }
                         }
                     }
                 }
@@ -393,6 +571,7 @@ class NovaRepository(context: Context) {
             rememberedFacts = remembered,
             forgottenQueries = forgotten,
             loggedMoods = loggedMoods,
+            openUrls = openUrls,
         )
     }
 

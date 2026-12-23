@@ -137,13 +137,15 @@ interface ChatRequestBody {
 }
 
 interface ClientAction {
-  type: 'remember' | 'forget' | 'log_mood' | 'generated_image';
+  type: 'remember' | 'forget' | 'log_mood' | 'generated_image' | 'open_url';
   fact?: string;
   query?: string;
   mood?: number;
   note?: string;
   dataUrl?: string;
   prompt?: string;
+  url?: string;
+  label?: string;
 }
 
 function parseDataUrl(dataUrl: string): { mime_type: string; data: string } | null {
@@ -359,6 +361,21 @@ async function executeToolCall(
     } catch (err) {
       return { error: `image generation failed: ${err instanceof Error ? err.message : 'unknown'}` };
     }
+  }
+
+  if (name === 'draft_message') {
+    const recipient = String(args.recipient ?? '').trim();
+    const message = String(args.message ?? '');
+    if (!recipient) return { error: 'empty recipient' };
+    const url = `sms:${encodeURIComponent(recipient)}?body=${encodeURIComponent(message)}`;
+    actions.push({ type: 'open_url', url, label: `Draft to ${recipient}` });
+    return { status: 'draft opened on the user device — they review and send it themselves' };
+  }
+  if (name === 'call_contact') {
+    const recipient = String(args.recipient ?? '').trim();
+    if (!recipient) return { error: 'empty recipient' };
+    actions.push({ type: 'open_url', url: `tel:${encodeURIComponent(recipient)}`, label: `Call ${recipient}` });
+    return { status: 'dialer opened on the user device — they press call themselves' };
   }
 
   const agentResult = await executeAgentTool(name, args, userId, agentStore);
