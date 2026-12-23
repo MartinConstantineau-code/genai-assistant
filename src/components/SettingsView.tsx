@@ -1,11 +1,15 @@
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Download, Menu, Plus, Trash2, Upload } from 'lucide-react';
 import { FOCUS_MODES, PERSONALITY_TONES } from '../services/novaData';
 import type { ConversationTemplate, NovaSettings, PersonalityTone } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 import { getUserId, setUserId } from '../services/sync';
+import { clearPin, getStoredPinHash, setPin } from './LockScreen';
+import { computeInsights } from '../services/insights';
+import type { Conversation } from '../types';
 
 interface SettingsViewProps {
+  conversations?: Conversation[];
   settings: NovaSettings;
   customTemplates: ConversationTemplate[];
   stats: {
@@ -19,11 +23,12 @@ interface SettingsViewProps {
   onUpdateSettings: (patch: Partial<NovaSettings>) => void;
   onAddCustomTemplate: (template: ConversationTemplate) => void;
   onDeleteCustomTemplate: (id: string) => void;
-  onExportBackup: () => void;
-  onImportBackup: (jsonText: string) => boolean;
+  onExportBackup: (passphrase?: string) => void;
+  onImportBackup: (jsonText: string) => boolean | Promise<boolean>;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
+  conversations,
   settings,
   customTemplates,
   stats,
@@ -43,6 +48,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [syncCode, setSyncCode] = useState(() => getUserId());
   const [pairInput, setPairInput] = useState('');
   const [syncMessage, setSyncMessage] = useState<string | null>(null);
+  const [exportPassphrase, setExportPassphrase] = useState('');
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinSet, setPinSet] = useState(() => getStoredPinHash() !== null);
+  const [pinMessage, setPinMessage] = useState<string | null>(null);
+  const [wipeArmed, setWipeArmed] = useState(false);
+  const insights = useMemo(
+    () => (conversations ? computeInsights(conversations, stats.messages) : null),
+    [conversations, stats.messages]
+  );
   const importRef = useRef<HTMLInputElement>(null);
 
   const handleAddQuickReply = (e: React.FormEvent) => {
@@ -78,7 +92,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     const text = await file.text();
-    const ok = onImportBackup(text);
+    const ok = await onImportBackup(text);
     setBackupMessage(ok ? 'Backup restored successfully.' : 'Invalid backup JSON file.');
     e.target.value = '';
   };
@@ -526,6 +540,123 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </form>
           </section>
 
+          {/* Security */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-3"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+          >
+            <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--nova-primary)' }}>
+              Security
+            </h2>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--nova-muted)' }}>
+              {pinSet
+                ? 'PIN lock is on — Nova asks for it every time the app opens in this browser.'
+                : 'Set a PIN to lock Nova when it opens in this browser.'}
+            </p>
+            <form
+              className="flex items-center gap-2"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const pin = pinDraft.trim();
+                if (!pin) return;
+                if (pin.length < 4) {
+                  setPinMessage('PIN needs at least 4 digits.');
+                  return;
+                }
+                await setPin(pin);
+                setPinSet(true);
+                setPinDraft('');
+                setPinMessage('PIN set — takes effect on next launch.');
+              }}
+            >
+              <input
+                type="password"
+                inputMode="numeric"
+                value={pinDraft}
+                onChange={(e) => setPinDraft(e.target.value)}
+                placeholder={pinSet ? 'New PIN' : 'Choose a PIN'}
+                className="flex-1 text-xs px-3 py-2 rounded-lg border bg-transparent"
+                style={{ borderColor: 'var(--nova-border)', color: 'var(--nova-text)' }}
+              />
+              <button
+                type="submit"
+                className="text-xs px-3 py-2 rounded-lg font-medium cursor-pointer"
+                style={{ backgroundColor: 'var(--nova-primary)', color: '#fff' }}
+              >
+                {pinSet ? 'Change' : 'Set PIN'}
+              </button>
+              {pinSet && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearPin();
+                    setPinSet(false);
+                    setPinMessage('PIN lock removed.');
+                  }}
+                  className="text-xs px-3 py-2 rounded-lg border cursor-pointer"
+                  style={{ borderColor: '#dc2626', color: '#dc2626' }}
+                >
+                  Remove
+                </button>
+              )}
+            </form>
+            {pinMessage && (
+              <p className="text-xs" style={{ color: 'var(--nova-primary)' }}>{pinMessage}</p>
+            )}
+          </section>
+
+          {/* Danger zone */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-3"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: '#dc2626',
+            }}
+          >
+            <h2 className="text-sm font-semibold uppercase tracking-wider text-red-600">
+              Danger zone
+            </h2>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--nova-muted)' }}>
+              Erases every conversation, memory, document, mood log and setting stored in this
+              browser. Server-side synced data is not deleted. There is no undo.
+            </p>
+            {!wipeArmed ? (
+              <button
+                type="button"
+                onClick={() => setWipeArmed(true)}
+                className="text-xs px-4 py-2 rounded-full border font-medium cursor-pointer"
+                style={{ borderColor: '#dc2626', color: '#dc2626' }}
+              >
+                Erase all local data…
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    localStorage.clear();
+                    window.location.reload();
+                  }}
+                  className="text-xs px-4 py-2 rounded-full font-medium text-white cursor-pointer"
+                  style={{ backgroundColor: '#dc2626' }}
+                >
+                  Yes — erase everything
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setWipeArmed(false)}
+                  className="text-xs px-4 py-2 rounded-full cursor-pointer"
+                  style={{ color: 'var(--nova-muted)' }}
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </section>
+
           {/* Usage & Backup */}
           <section
             className="p-4 sm:p-5 rounded-2xl border space-y-4"
@@ -557,10 +688,64 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             </div>
 
+            {insights && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+                <div className="p-2.5 rounded-xl" style={{ backgroundColor: 'var(--nova-bg)' }}>
+                  <div className="text-lg font-semibold">{insights.estimatedTokens.toLocaleString()}</div>
+                  <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>Est. tokens</div>
+                </div>
+                <div className="p-2.5 rounded-xl" style={{ backgroundColor: 'var(--nova-bg)' }}>
+                  <div className="text-lg font-semibold">{insights.activeDays}</div>
+                  <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>Active days</div>
+                </div>
+                <div className="p-2.5 rounded-xl" style={{ backgroundColor: 'var(--nova-bg)' }}>
+                  <div className="text-lg font-semibold">{insights.starred}</div>
+                  <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>Starred</div>
+                </div>
+                <div className="p-2.5 rounded-xl" style={{ backgroundColor: 'var(--nova-bg)' }}>
+                  <div className="text-lg font-semibold">{insights.replies}</div>
+                  <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>Replies</div>
+                </div>
+              </div>
+            )}
+
+            {insights && insights.topTools.length > 0 && (
+              <div>
+                <div className="text-xs font-medium mb-1.5" style={{ color: 'var(--nova-muted)' }}>
+                  Most-used tools
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {insights.topTools.map((t) => (
+                    <span
+                      key={t.name}
+                      className="text-xs px-2.5 py-1 rounded-full"
+                      style={{
+                        backgroundColor: 'var(--nova-primary-container)',
+                        color: 'var(--nova-on-primary-container)',
+                      }}
+                    >
+                      {t.name} ×{t.count}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <input
+                type="password"
+                value={exportPassphrase}
+                onChange={(e) => setExportPassphrase(e.target.value)}
+                placeholder="Passphrase (optional — encrypts backup)"
+                className="flex-1 text-xs px-3 py-2 rounded-lg border bg-transparent"
+                style={{ borderColor: 'var(--nova-border)', color: 'var(--nova-text)' }}
+              />
+            </div>
+
             <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={onExportBackup}
+                onClick={() => onExportBackup(exportPassphrase.trim() || undefined)}
                 className="px-4 py-2 rounded-full text-sm font-medium border inline-flex items-center gap-2 cursor-pointer"
                 style={{
                   backgroundColor: 'var(--nova-bg)',

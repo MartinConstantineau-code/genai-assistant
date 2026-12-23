@@ -46,6 +46,8 @@ import { streamChat } from './services/api';
 import { getUserId, mergeServerIntoLocal, pullSyncState, pushSyncState } from './services/sync';
 import { pollNotifications } from './services/notifications';
 import { OnboardingScreen } from './components/OnboardingScreen';
+import { LockScreen, getStoredPinHash } from './components/LockScreen';
+import { decryptBackup, encryptBackup, isEncryptedBackup } from './services/crypto';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
 import { DocumentsView } from './components/DocumentsView';
@@ -124,6 +126,7 @@ export function App() {
   const [totalMessages, setTotalMessages] = useState<number>(() => loadTotalMessages());
 
   const [activeView, setActiveView] = useState<ActiveView>('chat');
+  const [locked, setLocked] = useState(() => getStoredPinHash() !== null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -685,9 +688,12 @@ export function App() {
     }, 50);
   }, [activeConversation, isSending]);
 
-  const handleExportBackup = useCallback(() => {
+  const handleExportBackup = useCallback(async (passphrase?: string) => {
     const json = exportAllBackup();
-    const blob = new Blob([json], { type: 'application/json' });
+    const payload = passphrase && passphrase.trim()
+      ? await encryptBackup(json, passphrase.trim())
+      : json;
+    const blob = new Blob([payload], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
@@ -696,8 +702,16 @@ export function App() {
     URL.revokeObjectURL(url);
   }, []);
 
-  const handleImportBackup = useCallback((jsonText: string) => {
-    const ok = importAllBackup(jsonText);
+  const handleImportBackup = useCallback(async (jsonText: string) => {
+    let text = jsonText;
+    if (isEncryptedBackup(jsonText)) {
+      const passphrase = window.prompt('This backup is encrypted — enter its passphrase:');
+      if (!passphrase) return false;
+      const plain = await decryptBackup(jsonText, passphrase);
+      if (!plain) return false;
+      text = plain;
+    }
+    const ok = importAllBackup(text);
     if (ok) {
       setSettings(loadSettings());
       const convs = loadConversations();
@@ -712,6 +726,10 @@ export function App() {
     }
     return ok;
   }, []);
+
+  if (locked) {
+    return <LockScreen onUnlock={() => setLocked(false)} />;
+  }
 
   if (!settings.onboardingDone) {
     return (
@@ -832,6 +850,7 @@ export function App() {
 
         {activeView === 'settings' && (
           <SettingsView
+            conversations={conversations}
             settings={settings}
             customTemplates={customTemplates}
             stats={{
