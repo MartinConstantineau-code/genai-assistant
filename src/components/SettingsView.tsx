@@ -1301,6 +1301,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </form>
           </section>
 
+          {/* Capabilities */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-3"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+          >
+            <h2 className="text-sm font-semibold tracking-wide uppercase" style={{ color: 'var(--nova-text-secondary)' }}>
+              What Nova can do
+            </h2>
+            <div className="space-y-2 text-sm" style={{ color: 'var(--nova-text)' }}>
+              <p><span className="font-medium">Agent tools</span> — weather, reminders, recurring routines, morning briefing, full-page web reading, calculator, memory capture, mood logging</p>
+              <p><span className="font-medium">Creation</span> — image generation (Imagen), SMS and call drafting with one-tap deep links</p>
+              <p><span className="font-medium">Knowledge</span> — web search grounding with citations, document Q&amp;A over your imported files</p>
+              <p><span className="font-medium">Automation</span> — routines run server-side even when no device is open; notifications arrive in the app</p>
+              <p className="text-xs" style={{ color: 'var(--nova-text-secondary)' }}>
+                Just ask in chat — Nova picks the right tool. On Android in offline mode, a smaller on-device toolset (time, calculator, memory) runs locally instead.
+              </p>
+            </div>
+          </section>
+
           {/* Security */}
           <section
             className="p-4 sm:p-5 rounded-2xl border space-y-3"

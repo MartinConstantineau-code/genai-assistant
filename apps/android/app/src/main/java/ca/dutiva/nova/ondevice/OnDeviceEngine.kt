@@ -170,8 +170,9 @@ class OnDeviceEngine(private val context: Context) {
         systemInstruction: String,
         history: List<HistoryTurn>,
         prompt: String,
+        toolProvider: com.google.ai.edge.litertlm.ToolProvider? = null,
     ): Flow<String> = callbackFlow {
-        val eng = ensureEngine(modelPath)
+        val eng = withContext(Dispatchers.Default) { ensureEngine(modelPath) }
         val sampler = SamplerConfig(40, 0.95, 0.7, 0)
         val initialMessages = history.takeLast(8).map { turn ->
             if (turn.role == "user") Message.user(turn.text) else Message.model(turn.text)
@@ -179,6 +180,8 @@ class OnDeviceEngine(private val context: Context) {
         val config = ConversationConfig(
             systemInstruction = Contents.of(systemInstruction),
             initialMessages = initialMessages,
+            tools = toolProvider?.let { listOf(it) } ?: emptyList(),
+            automaticToolCalling = toolProvider != null,
             samplerConfig = sampler,
         )
         val conversation = withContext(Dispatchers.Default) { eng.createConversation(config) }

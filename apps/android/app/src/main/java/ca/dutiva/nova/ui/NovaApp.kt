@@ -429,6 +429,10 @@ fun NovaApp(startAction: String? = null) {
                 append("You are ")
                 append(assistantName)
                 append(", a helpful personal assistant. Be concise and friendly.")
+                append(" You have tools: use getCurrentTime for time or date questions,")
+                append(" calculate for any arithmetic, remember to store facts the user")
+                append(" asks you to remember, and forget to remove them. Always use the")
+                append(" tool instead of guessing.")
                 if (memories.isNotEmpty()) {
                     append("\nThings you remember about the user: ")
                     append(memories.take(15).joinToString("; "))
@@ -444,7 +448,22 @@ fun NovaApp(startAction: String? = null) {
                 }
                 val modelFile = java.io.File(onDeviceEngine.modelsDir(), preset.fileName)
                 var lastLen = 0
-                onDeviceEngine.streamChat(modelFile.absolutePath, sysPrompt, histTurns, displayPrompt)
+                val localTools = ca.dutiva.nova.ondevice.LocalTools(
+                    onRemember = { fact ->
+                        if (memories.none { it.equals(fact, ignoreCase = true) }) {
+                            memories.add(fact)
+                            repo.saveMemories(memories)
+                        }
+                    },
+                    onForget = { q ->
+                        memories.removeAll { it.contains(q, ignoreCase = true) }
+                        repo.saveMemories(memories)
+                    },
+                )
+                val provider = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.google.ai.edge.litertlm.tool(localTools)
+                }
+                onDeviceEngine.streamChat(modelFile.absolutePath, sysPrompt, histTurns, displayPrompt, provider)
                     .collect { snapshot ->
                         val delta = snapshot.drop(lastLen)
                         lastLen = snapshot.length
