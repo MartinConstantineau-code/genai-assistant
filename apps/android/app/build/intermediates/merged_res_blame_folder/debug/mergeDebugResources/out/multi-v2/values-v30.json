@@ -1,10 +1,10 @@
 {
     "logs": [
         {
-            "outputFile": "ca.dutiva.nova.app-mergeDebugResources-46:/values-v30/values-v30.xml",
+            "outputFile": "ca.dutiva.nova.app-mergeDebugResources-31:/values-v30/values-v30.xml",
             "map": [
                 {
-                    "source": "/home/ubuntu/.gradle/caches/8.11.1/transforms/de8de35990547289319eedc5ed7ee1e0/transformed/material3-release/res/values-v30/values-v30.xml",
+                    "source": "/home/ubuntu/.gradle/caches/8.14.3/transforms/68d8fe265e8098bbce939bcedebdfc78/transformed/material3-release/res/values-v30/values-v30.xml",
                     "from": {
                         "startLines": "2",
                         "startColumns": "4",

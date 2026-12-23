@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -153,6 +154,8 @@ fun NovaApp(startAction: String? = null) {
     var unlocked by remember { mutableStateOf(repo.pinHash == null) }
     var voiceTrigger by remember { mutableStateOf(0) }
 
+
+    val onDeviceEngine = remember { ca.dutiva.nova.ondevice.OnDeviceEngine(context) }
 
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
@@ -328,6 +331,38 @@ fun NovaApp(startAction: String? = null) {
 
         scope.launch {
             try {
+                val preset = onDeviceEngine.downloadedPreset()
+                if (repo.offlineMode && preset != null) {
+                    // On-device path — free, offline, private. No server tools.
+                    val sysPrompt = buildString {
+                        append("You are ")
+                        append(assistantName)
+                        append(", a helpful personal assistant. Be concise and friendly.")
+                        if (memories.isNotEmpty()) {
+                            append("\nThings you remember about the user: ")
+                            append(memories.take(15).joinToString("; "))
+                        }
+                    }
+                    val histTurns = historySnapshot.takeLast(10).map {
+                        ca.dutiva.nova.ondevice.HistoryTurn(it.role, it.text)
+                    }
+                    val modelFile = java.io.File(onDeviceEngine.modelsDir(), preset.fileName)
+                    var lastLen = 0
+                    onDeviceEngine.streamChat(modelFile.absolutePath, sysPrompt, histTurns, trimmed)
+                        .collect { snapshot ->
+                            val delta = snapshot.drop(lastLen)
+                            lastLen = snapshot.length
+                            if (delta.isNotEmpty()) patchShell(delta)
+                        }
+                    persistConversations()
+                    if (speakReplies) {
+                        val finalText = conversations.firstOrNull { it.id == convId }
+                            ?.messages?.firstOrNull { it.id == shellId }?.text ?: ""
+                        if (finalText.isNotBlank()) tts?.speak(finalText, TextToSpeech.QUEUE_FLUSH, null, "nova_reply")
+                    }
+                    runCatching { ca.dutiva.nova.widget.NovaWidgetProvider.refreshAll(context) }
+                    return@launch
+                }
                 val res = repo.sendChatStreaming(trimmed, historySnapshot, memories, ragBlock) { token ->
                     patchShell(token)
                 }
@@ -586,6 +621,74 @@ fun NovaApp(startAction: String? = null) {
                         },
                         onRemovePin = {
                             repo.pinHash = null
+                        },
+                        offlineContent = {
+                            var offline by remember { mutableStateOf(repo.offlineMode) }
+                            var downloading by remember { mutableStateOf<String?>(null) }
+                            var progress by remember { mutableStateOf(0f) }
+                            var downloadError by remember { mutableStateOf<String?>(null) }
+                            var modelVersion by remember { mutableStateOf(0) }
+                            Text("On-device inference", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                "Run Nova offline — free and fully private. Replies come from a model on your phone; server tools (reminders, search) are unavailable offline.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            val downloaded = onDeviceEngine.downloadedPreset()
+                            @Suppress("UNUSED_EXPRESSION") modelVersion
+                            ca.dutiva.nova.ondevice.MODEL_PRESETS.forEach { preset ->
+                                val isHere = java.io.File(onDeviceEngine.modelsDir(), preset.fileName).exists() && modelVersion >= 0
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(preset.label, style = MaterialTheme.typography.bodyMedium)
+                                        if (downloading == preset.id) {
+                                            LinearProgressIndicator(
+                                                progress = { progress },
+                                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                            )
+                                        }
+                                    }
+                                    if (isHere) {
+                                        TextButton(onClick = {
+                                            onDeviceEngine.deleteModel(preset)
+                                            modelVersion++
+                                        }) { Text("Delete") }
+                                    } else if (downloading == null) {
+                                        TextButton(onClick = {
+                                            downloading = preset.id
+                                            downloadError = null
+                                            progress = 0f
+                                            scope.launch {
+                                                val r = onDeviceEngine.download(preset) { progress = it }
+                                                downloading = null
+                                                if (r.isSuccess) modelVersion++ else downloadError = r.exceptionOrNull()?.message
+                                            }
+                                        }) { Text("Download") }
+                                    }
+                                }
+                            }
+                            downloadError?.let {
+                                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text("Offline mode")
+                                Switch(
+                                    checked = offline,
+                                    onCheckedChange = {
+                                        offline = it
+                                        repo.offlineMode = it
+                                    },
+                                    enabled = downloaded != null || !offline,
+                                )
+                            }
                         },
                     )
                 }
@@ -912,6 +1015,7 @@ private fun SettingsTab(
     pinSet: Boolean,
     onSetPin: (String) -> Unit,
     onRemovePin: () -> Unit,
+    offlineContent: @Composable () -> Unit = {},
 ) {
     Column(
         modifier = Modifier.fillMaxSize().padding(16.dp),
@@ -954,6 +1058,8 @@ private fun SettingsTab(
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
         )
+        HorizontalDivider()
+        offlineContent()
         HorizontalDivider()
         Text("Security", style = MaterialTheme.typography.titleMedium)
         if (pinSet) {

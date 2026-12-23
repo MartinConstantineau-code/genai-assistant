@@ -25,3 +25,24 @@ cd apps/android
 ```
 
 Point `NOVA_SERVER_URL` in `apps/android/app/build.gradle.kts` (or in the Android app's Settings tab) to your deployed Nova web server URL.
+
+## Feature overview
+
+**Shared backend** (`server.ts` + `server-agent.ts`):
+- Streaming chat (SSE, token-by-token) over the Gemini Interactions API, with multi-round tool calling
+- Agent tools: weather (open-meteo), reminders, recurring routines (fired server-side even with no client open), morning briefing, full-page web reading, image generation (Imagen), SMS/call drafting (deep links), calculator, memory capture, mood logging
+- Cross-device sync (`/api/sync/pull|push`) — union-merge semantics; pair devices by copying the sync code in Settings
+- Per-user JSON store under `data/`; notification outbox polled by clients
+
+**Web client** (`src/`):
+- Streaming bubbles, fork/pin conversations, per-chat instructions, markdown/PDF export, regenerate, file attachments, smart auto-titles
+- PIN lock, AES-GCM encrypted backups (PBKDF2), usage insights, notification polling with browser notifications
+
+**Android app** (`apps/android/`):
+- Everything above plus: PIN lock, home-screen widget (latest reply preview), launcher shortcuts (new chat / voice), Android notifications for fired reminders, sms:/tel: intent deep links
+- **On-device inference** (LiteRT-LM): Settings → On-device inference → download a model (Gemma 3n E2B or Qwen2-VL 2B), enable Offline mode. Replies then generate entirely on your phone — free, offline, private. Server tools (reminders, web search) are unavailable in offline mode. First inference is slow while the engine warms up; GPU is used when available with CPU fallback.
+
+### On-device model notes
+- Models download once from HuggingFace (litert-community) into app-private storage (~1.7-1.9 GB — use Wi-Fi)
+- `apps/android/app/libs/litertlm.aar` is the LiteRT-LM runtime (Apache-2.0, from the flutter_edge_ai distribution)
+- Offline replies use your assistant name + memory facts in the system prompt; vision input and tools are cloud-only for now

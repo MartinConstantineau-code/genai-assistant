@@ -108,6 +108,7 @@ id androidx_compose_ui_view_composition_context
 id async
 id blocking
 id chronometer
+id compose_prefetch_scheduler
 id compose_view_saveable_id_tag
 id consume_window_insets_tag
 id dialog_button
@@ -149,6 +150,7 @@ id text
 id text2
 id time
 id title
+id view_tree_disjoint_parent
 id view_tree_lifecycle_owner
 id view_tree_on_back_pressed_dispatcher_owner
 id view_tree_saved_state_registry_owner
@@ -170,6 +172,7 @@ layout notification_template_part_time
 layout nova_widget
 string androidx_startup
 string app_name
+string autofill
 string call_notification_answer_action
 string call_notification_answer_video_action
 string call_notification_decline_action
@@ -248,6 +251,7 @@ string range_start
 string selected
 string shortcut_new_chat
 string shortcut_voice
+string snackbar_pane_title
 string state_empty
 string state_off
 string state_on
@@ -260,7 +264,6 @@ string tooltip_label
 style DialogWindowTheme
 style EdgeToEdgeFloatingDialogTheme
 style EdgeToEdgeFloatingDialogWindowTheme
-style FloatingDialogTheme
 style FloatingDialogWindowTheme
 style TextAppearance_Compat_Notification
 style TextAppearance_Compat_Notification_Info

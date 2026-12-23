@@ -62,6 +62,14 @@ class NovaRepository(context: Context) {
         get() = prefs.getString("assistant_name", "Nova") ?: "Nova"
         set(value) = prefs.edit().putString("assistant_name", value.ifBlank { "Nova" }).apply()
 
+    var offlineMode: Boolean
+        get() = prefs.getBoolean("offline_mode", false)
+        set(value) = prefs.edit().putBoolean("offline_mode", value).apply()
+
+    var selectedModel: String
+        get() = prefs.getString("selected_model", "gemma3n2b") ?: "gemma3n2b"
+        set(value) = prefs.edit().putString("selected_model", value).apply()
+
     var pinHash: String?
         get() = prefs.getString("pin_hash", null)
         set(value) {
