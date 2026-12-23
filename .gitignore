@@ -56,3 +56,4 @@ node_modules/
 dist/
 apps/android/app/build/
 *.apk
+dev-dist/
