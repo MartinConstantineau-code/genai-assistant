@@ -161,6 +161,241 @@ class NovaRepository(context: Context) {
             "When a tool can answer — time, math, remembering or forgetting user facts, logging mood — call it.$focusLine$memBlock"
     }
 
+    // ---- Message persistence ------------------------------------------------
+
+    fun loadMessages(): List<NovaMessage> {
+        val raw = prefs.getString("messages", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) {
+                val obj = arr.getJSONObject(it)
+                NovaMessage(
+                    id = obj.getString("id"),
+                    role = obj.getString("role"),
+                    text = obj.getString("text"),
+                    sources = runCatching {
+                        val src = obj.optJSONArray("sources") ?: JSONArray()
+                        List(src.length()) { s -> src.getString(s) }
+                    }.getOrDefault(emptyList()),
+                    isError = obj.optBoolean("isError", false),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveMessages(list: List<NovaMessage>) {
+        val arr = JSONArray()
+        list.takeLast(300).forEach { m ->
+            val src = JSONArray()
+            m.sources.forEach { src.put(it) }
+            arr.put(
+                JSONObject()
+                    .put("id", m.id)
+                    .put("role", m.role)
+                    .put("text", m.text)
+                    .put("sources", src)
+                    .put("isError", m.isError)
+            )
+        }
+        prefs.edit().putString("messages", arr.toString()).apply()
+    }
+
+    // ---- Sync ----------------------------------------------------------------
+
+    var userId: String
+        get() {
+            var id = prefs.getString("user_id", null)
+            if (id == null) {
+                id = "u_" + java.util.UUID.randomUUID().toString().replace("-", "").take(14)
+                prefs.edit().putString("user_id", id).apply()
+            }
+            return id
+        }
+        set(value) = prefs.edit().putString("user_id", value.trim()).apply()
+
+    /** Pushes memories/moods/documents to the server union-merge store and
+     *  adopts the merged result. Best-effort: silently no-ops offline. */
+    suspend fun syncPersonalData(
+        memories: List<String>,
+        moods: List<NovaMood>,
+        documents: List<NovaDocument>,
+    ): Triple<List<String>, List<NovaMood>, List<NovaDocument>>? = withContext(Dispatchers.IO) {
+        runCatching {
+            val payload = JSONObject()
+            val memArr = JSONArray()
+            memories.forEach { memArr.put(it) }
+            payload.put("memories", memArr)
+
+            val moodArr = JSONArray()
+            moods.forEach { m ->
+                moodArr.put(
+                    JSONObject()
+                        .put("id", "m_${m.at}")
+                        .put("at", m.at)
+                        .put("mood", m.mood)
+                        .put("note", m.note)
+                )
+            }
+            payload.put("moods", moodArr)
+
+            val docArr = JSONArray()
+            documents.forEach { d ->
+                val chunks = JSONArray()
+                chunks.put(
+                    JSONObject()
+                        .put("id", "c0")
+                        .put("docName", d.name)
+                        .put("chunkIndex", 0)
+                        .put("content", d.content)
+                )
+                docArr.put(
+                    JSONObject()
+                        .put("name", d.name)
+                        .put("addedAt", System.currentTimeMillis())
+                        .put("sizeBytes", d.content.length)
+                        .put("chunks", chunks)
+                )
+            }
+            payload.put("documents", docArr)
+
+            val conn = (URL("${serverUrl.trimEnd('/')}/api/sync/push").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("x-nova-user", userId)
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                doOutput = true
+            }
+            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+            if (conn.responseCode !in 200..299) return@runCatching null
+            val body = BufferedReader(InputStreamReader(conn.inputStream)).use { it.readText() }
+            val state = JSONObject(body).getJSONObject("state")
+
+            val mergedMemories = runCatching {
+                val arr = state.optJSONArray("memories") ?: JSONArray()
+                List(arr.length()) { arr.getString(it) }
+            }.getOrDefault(memories)
+
+            val mergedMoods = runCatching {
+                val arr = state.optJSONArray("moods") ?: JSONArray()
+                List(arr.length()) {
+                    val o = arr.getJSONObject(it)
+                    NovaMood(o.getLong("at"), o.getInt("mood"), o.optString("note", ""))
+                }
+            }.getOrDefault(moods)
+
+            val mergedDocs = runCatching {
+                val arr = state.optJSONArray("documents") ?: JSONArray()
+                List(arr.length()) {
+                    val o = arr.getJSONObject(it)
+                    val chunks = o.optJSONArray("chunks")
+                    val content = if (chunks != null && chunks.length() > 0) {
+                        (0 until chunks.length()).joinToString("\n") { ci ->
+                            chunks.getJSONObject(ci).optString("content", "")
+                        }
+                    } else ""
+                    NovaDocument(o.getString("name"), content)
+                }
+            }.getOrDefault(documents)
+
+            Triple(mergedMemories, mergedMoods, mergedDocs)
+        }.getOrNull()
+    }
+
+    /** Streaming chat: invokes [onToken] per streamed fragment. Falls back to
+     *  the one-shot endpoint if the stream endpoint is unavailable. */
+    suspend fun sendChatStreaming(
+        message: String,
+        history: List<NovaMessage>,
+        memories: List<String>,
+        ragContext: String,
+        onToken: (String) -> Unit,
+    ): NovaChatResult = withContext(Dispatchers.IO) {
+        val endpoint = URL("${serverUrl.trimEnd('/')}/api/chat/stream")
+        val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-nova-user", userId)
+            connectTimeout = 20_000
+            readTimeout = 120_000
+            doOutput = true
+        }
+
+        val historyJson = JSONArray()
+        history.takeLast(14).forEach { msg ->
+            if (!msg.isError) {
+                historyJson.put(JSONObject().put("role", msg.role).put("text", msg.text))
+            }
+        }
+
+        val payload = JSONObject()
+            .put("message", message)
+            .put("history", historyJson)
+            .put("systemInstruction", buildSystemInstruction(memories))
+            .put("ragContext", ragContext)
+            .put("webSearch", webSearch)
+            .put("clientTimezone", TimeZone.getDefault().id)
+
+        OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+
+        val code = conn.responseCode
+        val contentType = conn.getHeaderField("Content-Type") ?: ""
+        if (code !in 200..299 || !contentType.contains("text/event-stream")) {
+            // Fall back to one-shot
+            return@withContext sendChat(message, history, memories, ragContext)
+        }
+
+        val reader = BufferedReader(InputStreamReader(conn.inputStream))
+        val text = StringBuilder()
+        val remembered = mutableListOf<String>()
+        val forgotten = mutableListOf<String>()
+        val loggedMoods = mutableListOf<Pair<Int, String>>()
+        var dataLine = StringBuilder()
+
+        fun dispatch(jsonText: String) {
+            val ev = runCatching { JSONObject(jsonText) }.getOrNull() ?: return
+            when (ev.optString("type")) {
+                "token" -> {
+                    val t = ev.optString("text")
+                    text.append(t)
+                    onToken(t)
+                }
+                "done" -> {
+                    val actions = ev.optJSONArray("actions") ?: JSONArray()
+                    for (i in 0 until actions.length()) {
+                        val act = actions.getJSONObject(i)
+                        when (act.optString("type")) {
+                            "remember" -> act.optString("fact").takeIf { it.isNotBlank() }?.let { remembered.add(it) }
+                            "forget" -> act.optString("query").takeIf { it.isNotBlank() }?.let { forgotten.add(it) }
+                            "log_mood" -> loggedMoods.add(act.optInt("mood", 3) to act.optString("note", ""))
+                        }
+                    }
+                }
+                "error" -> throw IllegalStateException(ev.optString("error", "Stream error"))
+            }
+        }
+
+        while (true) {
+            val line = reader.readLine() ?: break
+            if (line.isEmpty()) {
+                if (dataLine.isNotEmpty()) {
+                    dispatch(dataLine.toString())
+                    dataLine = StringBuilder()
+                }
+            } else if (line.startsWith("data:")) {
+                dataLine.append(line.removePrefix("data:").trim())
+            }
+        }
+        if (dataLine.isNotEmpty()) dispatch(dataLine.toString())
+
+        NovaChatResult(
+            text = text.toString().ifBlank { "Done." },
+            rememberedFacts = remembered,
+            forgottenQueries = forgotten,
+            loggedMoods = loggedMoods,
+        )
+    }
+
     suspend fun sendChat(
         message: String,
         history: List<NovaMessage>,
@@ -171,6 +406,7 @@ class NovaRepository(context: Context) {
         val conn = (endpoint.openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("x-nova-user", userId)
             connectTimeout = 20_000
             readTimeout = 45_000
             doOutput = true

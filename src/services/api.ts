@@ -1,4 +1,5 @@
 import type { WebSource } from '../types';
+import { getUserId } from './sync';
 
 export interface StreamCallbacks {
   onToken: (text: string) => void;
@@ -42,7 +43,7 @@ export async function streamChat(
   try {
     response = await fetch('/api/chat/stream', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-nova-user': getUserId() },
       body: JSON.stringify(payload),
       signal,
     });
@@ -57,7 +58,7 @@ export async function streamChat(
     try {
       const fallback = await fetch('/api/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-nova-user': getUserId() },
         body: JSON.stringify(payload),
         signal,
       });

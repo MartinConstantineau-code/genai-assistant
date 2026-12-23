@@ -4,6 +4,13 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
+import {
+  AGENT_TOOL_DEFS,
+  buildBriefingContext,
+  executeAgentTool,
+  makeAgentStoreIO,
+  startScheduler,
+} from './server-agent.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -235,6 +242,12 @@ function buildNovaTools(disabledTools: string[], webSearch: boolean) {
     }
   }
 
+  for (const fn of AGENT_TOOL_DEFS) {
+    if (!disabled.has(fn.name)) {
+      tools.push({ type: 'function', ...fn });
+    }
+  }
+
   return tools;
 }
 
@@ -292,14 +305,29 @@ function buildInputSteps(body: ChatRequestBody): Array<Record<string, unknown>> 
 }
 
 /** Shared: execute one Nova tool call, recording client actions + usage. */
-function executeToolCall(
+async function executeToolCall(
   name: string,
   args: Record<string, unknown>,
   body: ChatRequestBody,
   actions: ClientAction[],
-  toolsUsed: string[]
-): Record<string, unknown> {
+  toolsUsed: string[],
+  userId: string
+): Promise<Record<string, unknown>> {
   toolsUsed.push(name);
+
+  if (name === 'get_morning_briefing') {
+    const facts = await buildBriefingContext(userId, agentStore);
+    return {
+      briefing_facts: facts,
+      instruction:
+        'Compose a warm, concise morning briefing from these facts. If web search is enabled, add a 3-item news digest.',
+    };
+  }
+
+  const agentResult = await executeAgentTool(name, args, userId, agentStore);
+  if (agentResult !== null) {
+    return agentResult;
+  }
   if (name === 'get_current_time') {
     const tz =
       typeof args.timezone === 'string' && args.timezone
@@ -496,6 +524,8 @@ function mockReplyFor(body: ChatRequestBody): { text: string; actions: ClientAct
 
 // ---------------------------------------------------------------------------
 
+const agentStore = makeAgentStoreIO(path.join(__dirname, 'data'));
+
 async function createServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
@@ -530,10 +560,32 @@ async function createServer() {
     }
   });
 
+  // ---- Notifications ------------------------------------------------------
+
+  app.get('/api/notifications', (req, res) => {
+    const userId = safeUserId(req);
+    const state = agentStore.read(userId);
+    const all = state.notifications ?? [];
+    const pending = all.filter((n) => !n.delivered);
+    if (pending.length > 0) {
+      for (const n of all) n.delivered = true;
+      state.notifications = all;
+      agentStore.write(userId, state);
+    }
+    res.json({ notifications: pending });
+  });
+
+  app.get('/api/notifications/history', (req, res) => {
+    const userId = safeUserId(req);
+    const state = agentStore.read(userId);
+    res.json({ notifications: (state.notifications ?? []).slice(-50).reverse() });
+  });
+
   // ---- Chat (non-streaming, kept for compatibility) -----------------------
 
   app.post('/api/chat', async (req, res) => {
     try {
+      const userId = safeUserId(req);
       const body = req.body as ChatRequestBody;
       const userMessage = (body.message ?? '').trim();
       if (!userMessage && !body.imageDataUrl) {
@@ -577,17 +629,17 @@ async function createServer() {
 
         accumulatedSteps = [...accumulatedSteps, ...steps];
 
-        const resultSteps = functionCalls.map((call) => {
+        const resultSteps = await Promise.all(functionCalls.map(async (call) => {
           const name = String(call.name ?? '');
           const args = (call.arguments ?? {}) as Record<string, unknown>;
-          const output = executeToolCall(name, args, body, actions, toolsUsed);
+          const output = await executeToolCall(name, args, body, actions, toolsUsed, userId);
           return {
             type: 'function_result',
             call_id: String(call.id ?? ''),
             name,
             result: JSON.stringify(output),
           };
-        });
+        }));
 
         accumulatedSteps = [...accumulatedSteps, ...resultSteps];
 
@@ -640,6 +692,7 @@ async function createServer() {
   //   { type: 'error', error }
 
   app.post('/api/chat/stream', async (req, res) => {
+    const userId = safeUserId(req);
     const body = req.body as ChatRequestBody;
     const userMessage = (body.message ?? '').trim();
     if (!userMessage && !body.imageDataUrl) {
@@ -728,18 +781,18 @@ async function createServer() {
         if (functionCalls.length === 0) break;
 
         accumulatedSteps = [...accumulatedSteps, ...finalSteps];
-        const resultSteps = functionCalls.map((call) => {
+        const resultSteps = await Promise.all(functionCalls.map(async (call) => {
           const name = String(call.name ?? '');
           const args = (call.arguments ?? {}) as Record<string, unknown>;
           send({ type: 'tool', name });
-          const output = executeToolCall(name, args, body, actions, toolsUsed);
+          const output = await executeToolCall(name, args, body, actions, toolsUsed, userId);
           return {
             type: 'function_result',
             call_id: String(call.id ?? ''),
             name,
             result: JSON.stringify(output),
           };
-        });
+        }));
         accumulatedSteps = [...accumulatedSteps, ...resultSteps];
       }
 
@@ -769,6 +822,30 @@ async function createServer() {
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
+
+  // Scheduler: fires reminders + routines in the background.
+  startScheduler(path.join(__dirname, 'data'), agentStore, async (userId, prompt) => {
+    if (MOCK_AI) {
+      return `[mock routine result] ${prompt}`;
+    }
+    try {
+      const ai = getAiClient();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const interaction: any = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: [{ type: 'user_input', content: [{ type: 'text', text: prompt }] }] as never,
+        system_instruction:
+          'You are Nova, a personal assistant running an automated routine. Produce a short, useful notification-style result (under 120 words).',
+        tools: buildNovaTools([], true) as never,
+        store: false,
+      });
+      return typeof interaction.output_text === 'string' && interaction.output_text.trim()
+        ? interaction.output_text.trim()
+        : 'Routine completed.';
+    } catch (err) {
+      return `Routine failed: ${err instanceof Error ? err.message : 'unknown error'}`;
+    }
+  });
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`Nova server listening on http://0.0.0.0:${PORT}`);

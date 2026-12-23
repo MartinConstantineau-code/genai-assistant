@@ -44,6 +44,7 @@ import {
 } from './services/storage';
 import { streamChat } from './services/api';
 import { getUserId, mergeServerIntoLocal, pullSyncState, pushSyncState } from './services/sync';
+import { pollNotifications } from './services/notifications';
 import { OnboardingScreen } from './components/OnboardingScreen';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
@@ -206,6 +207,36 @@ export function App() {
     },
     []
   );
+
+  // Poll for due reminders/routine results; surface as browser notifications
+  // when permitted, and always as in-app toasts.
+  useEffect(() => {
+    let stopped = false;
+    const check = async () => {
+      const items = await pollNotifications();
+      if (stopped || items.length === 0) return;
+      for (const n of items) {
+        showToast(`${n.title}: ${n.body.slice(0, 120)}`);
+        if (typeof window !== 'undefined' && 'Notification' in window) {
+          if (Notification.permission === 'granted') {
+            try {
+              new Notification(n.title, { body: n.body, tag: n.id });
+            } catch {
+              /* some browsers require a service worker — toast already covers it */
+            }
+          } else if (Notification.permission === 'default') {
+            void Notification.requestPermission();
+          }
+        }
+      }
+    };
+    void check();
+    const handle = window.setInterval(() => void check(), 60_000);
+    return () => {
+      stopped = true;
+      window.clearInterval(handle);
+    };
+  }, [showToast]);
 
   const speakText = useCallback((text: string) => {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;

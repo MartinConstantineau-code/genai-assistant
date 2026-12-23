@@ -3,6 +3,7 @@ import { ArrowLeft, Download, Menu, Plus, Trash2, Upload } from 'lucide-react';
 import { FOCUS_MODES, PERSONALITY_TONES } from '../services/novaData';
 import type { ConversationTemplate, NovaSettings, PersonalityTone } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
+import { getUserId, setUserId } from '../services/sync';
 
 interface SettingsViewProps {
   settings: NovaSettings;
@@ -39,6 +40,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [tplEmoji, setTplEmoji] = useState('📝');
   const [tplInstructions, setTplInstructions] = useState('');
   const [backupMessage, setBackupMessage] = useState<string | null>(null);
+  const [syncCode, setSyncCode] = useState(() => getUserId());
+  const [pairInput, setPairInput] = useState('');
+  const [syncMessage, setSyncMessage] = useState<string | null>(null);
   const importRef = useRef<HTMLInputElement>(null);
 
   const handleAddQuickReply = (e: React.FormEvent) => {
@@ -130,6 +134,73 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               memories.
             </p>
             <PWAInstallButton variant="settings" />
+          </section>
+
+
+          {/* Cloud sync / device pairing */}
+          <section
+            className="p-4 sm:p-5 rounded-2xl border space-y-3"
+            style={{
+              backgroundColor: 'var(--nova-surface)',
+              borderColor: 'var(--nova-border)',
+            }}
+          >
+            <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--nova-primary)' }}>
+              Cloud sync
+            </h2>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--nova-muted)' }}>
+              Your conversations, memories, documents and wellbeing data sync to the Nova server
+              automatically. To pair another device, copy this sync code into its Settings —
+              both devices then share one namespace.
+            </p>
+            <div className="flex items-center gap-2">
+              <code
+                className="flex-1 text-xs px-3 py-2 rounded-lg border overflow-hidden text-ellipsis whitespace-nowrap"
+                style={{ borderColor: 'var(--nova-border)', color: 'var(--nova-text)' }}
+              >
+                {syncCode}
+              </code>
+              <button
+                onClick={() => {
+                  void navigator.clipboard?.writeText(syncCode);
+                  setSyncMessage('Copied.');
+                }}
+                className="text-xs px-3 py-2 rounded-lg font-medium"
+                style={{ backgroundColor: 'var(--nova-primary)', color: '#fff' }}
+              >
+                Copy
+              </button>
+            </div>
+            <form
+              className="flex items-center gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const trimmed = pairInput.trim();
+                if (!trimmed) return;
+                setUserId(trimmed);
+                setSyncCode(trimmed);
+                setPairInput('');
+                setSyncMessage('Paired — reload to pull existing data.');
+              }}
+            >
+              <input
+                value={pairInput}
+                onChange={(e) => setPairInput(e.target.value)}
+                placeholder="Paste a sync code from another device"
+                className="flex-1 text-xs px-3 py-2 rounded-lg border bg-transparent"
+                style={{ borderColor: 'var(--nova-border)', color: 'var(--nova-text)' }}
+              />
+              <button
+                type="submit"
+                className="text-xs px-3 py-2 rounded-lg border font-medium"
+                style={{ borderColor: 'var(--nova-primary)', color: 'var(--nova-primary)' }}
+              >
+                Pair
+              </button>
+            </form>
+            {syncMessage && (
+              <p className="text-xs" style={{ color: 'var(--nova-primary)' }}>{syncMessage}</p>
+            )}
           </section>
 
           {/* Personality */}

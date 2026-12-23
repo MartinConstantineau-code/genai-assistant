@@ -93,7 +93,7 @@ fun NovaApp() {
     val scope = rememberCoroutineScope()
 
     var currentTab by remember { mutableStateOf(NovaTab.Chat) }
-    val messages = remember { mutableStateListOf<NovaMessage>() }
+    val messages = remember { mutableStateListOf<NovaMessage>().apply { addAll(repo.loadMessages()) } }
     val memories = remember { mutableStateListOf<String>().apply { addAll(repo.loadMemories()) } }
     val documents = remember { mutableStateListOf<NovaDocument>().apply { addAll(repo.loadDocuments()) } }
     val moods = remember { mutableStateListOf<NovaMood>().apply { addAll(repo.loadMoods()) } }
@@ -119,6 +119,17 @@ fun NovaApp() {
         }
     }
 
+    // Sync memories/moods/documents with the server on startup.
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        val merged = repo.syncPersonalData(memories.toList(), moods.toList(), documents.toList())
+        if (merged != null) {
+            val (mem, mo, docs) = merged
+            memories.clear(); memories.addAll(mem); repo.saveMemories(memories)
+            moods.clear(); moods.addAll(mo); repo.saveMoods(moods)
+            documents.clear(); documents.addAll(docs); repo.saveDocuments(documents)
+        }
+    }
+
     fun sendPrompt(prompt: String) {
         val trimmed = prompt.trim()
         if (trimmed.isEmpty() || isSending) return
@@ -128,9 +139,22 @@ fun NovaApp() {
         val (ragBlock, sources) = repo.retrieveRelevantDocs(trimmed, documents)
         isSending = true
 
+        val shellId = "a_${System.currentTimeMillis()}"
+        messages.add(NovaMessage(id = shellId, role = "assistant", text = "", sources = sources))
+        repo.saveMessages(messages)
+
+        fun patchShell(newText: String) {
+            val idx = messages.indexOfFirst { it.id == shellId }
+            if (idx >= 0) {
+                messages[idx] = messages[idx].copy(text = messages[idx].text + newText)
+            }
+        }
+
         scope.launch {
             try {
-                val res = repo.sendChat(trimmed, historySnapshot, memories, ragBlock)
+                val res = repo.sendChatStreaming(trimmed, historySnapshot, memories, ragBlock) { token ->
+                    patchShell(token)
+                }
                 res.rememberedFacts.forEach { fact ->
                     if (memories.none { it.equals(fact, ignoreCase = true) }) {
                         memories.add(fact)
@@ -146,26 +170,24 @@ fun NovaApp() {
                     repo.saveMoods(moods)
                 }
 
-                messages.add(
-                    NovaMessage(
-                        id = "a_${System.currentTimeMillis()}",
-                        role = "assistant",
-                        text = res.text,
-                        sources = sources,
-                    )
-                )
+                val idx = messages.indexOfFirst { it.id == shellId }
+                if (idx >= 0 && messages[idx].text.isBlank()) {
+                    messages[idx] = messages[idx].copy(text = res.text)
+                }
+                repo.saveMessages(messages)
                 if (speakReplies) {
-                    tts?.speak(res.text, TextToSpeech.QUEUE_FLUSH, null, "nova_reply")
+                    val finalText = messages.getOrNull(idx)?.text ?: res.text
+                    tts?.speak(finalText, TextToSpeech.QUEUE_FLUSH, null, "nova_reply")
                 }
             } catch (err: Exception) {
-                messages.add(
-                    NovaMessage(
-                        id = "e_${System.currentTimeMillis()}",
-                        role = "assistant",
+                val idx = messages.indexOfFirst { it.id == shellId }
+                if (idx >= 0) {
+                    messages[idx] = messages[idx].copy(
                         text = err.message ?: "Unable to reach Nova server.",
                         isError = true,
                     )
-                )
+                }
+                repo.saveMessages(messages)
             } finally {
                 isSending = false
             }
