@@ -45,7 +45,7 @@ export interface AgentStore {
   [key: string]: unknown;
 }
 
-function makeId(prefix: string): string {
+export function makeId(prefix: string): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
@@ -60,7 +60,7 @@ interface GeoResult {
   country?: string;
 }
 
-async function geocode(place: string): Promise<GeoResult | null> {
+export async function geocode(place: string): Promise<GeoResult | null> {
   try {
     const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(place)}&count=1&language=en&format=json`;
     const res = await fetch(url);
@@ -160,7 +160,7 @@ export async function getWeather(args: {
 // Scheduling helpers
 // ---------------------------------------------------------------------------
 
-function nextRunTime(timeHHMM: string, repeat: Routine['repeat'], fromMs: number): number {
+export function nextRunTime(timeHHMM: string, repeat: Routine['repeat'], fromMs: number): number {
   const [hh, mm] = timeHHMM.split(':').map((x) => parseInt(x, 10));
   const base = new Date(fromMs);
   const candidate = new Date(base);
@@ -325,6 +325,22 @@ export const AGENT_TOOL_DEFS = [
 export interface AgentStoreIO {
   read(userId: string): AgentStore;
   write(userId: string, state: AgentStore): void;
+}
+
+const userLocks = new Map<string, Promise<unknown>>();
+
+/** Serializes read-modify-write cycles on a given user's JSON store file. */
+export async function withUserLock<T>(userId: string, fn: () => Promise<T> | T): Promise<T> {
+  const prev = userLocks.get(userId) ?? Promise.resolve();
+  const next = prev.catch(() => undefined).then(() => fn());
+  userLocks.set(userId, next);
+  try {
+    return await next;
+  } finally {
+    if (userLocks.get(userId) === next) {
+      userLocks.delete(userId);
+    }
+  }
 }
 
 export function makeAgentStoreIO(dataDir: string): AgentStoreIO {
@@ -547,60 +563,67 @@ export function startScheduler(
     }
 
     for (const userId of users) {
-      const state = store.read(userId);
-      let dirty = false;
-      const now = Date.now();
-      const notifications = state.notifications ?? [];
+      const dueRoutines: Array<{ prompt: string }> = [];
+      await withUserLock(userId, () => {
+        const state = store.read(userId);
+        let dirty = false;
+        const now = Date.now();
+        const notifications = state.notifications ?? [];
 
-      for (const reminder of state.reminders ?? []) {
-        if (!reminder.done && !reminder.fired && reminder.dueAt <= now) {
-          reminder.fired = true;
-          notifications.push({
-            id: makeId('ntf'),
-            kind: 'reminder',
-            title: 'Reminder',
-            body: reminder.text,
-            at: now,
-            delivered: false,
-          });
-          dirty = true;
-        }
-      }
-
-      for (const routine of state.routines ?? []) {
-        if (!routine.enabled || routine.nextRunAt > now) continue;
-        dirty = true;
-        if (routine.repeat === 'once') {
-          routine.enabled = false;
-        } else {
-          routine.nextRunAt = nextRunTime(routine.timeHHMM, routine.repeat, now);
-        }
-        // Run the prompt through the model in the background; deliver as a
-        // notification regardless of whether any client is open.
-        void runRoutine(userId, routine.prompt)
-          .then((text) => {
-            const s2 = store.read(userId);
-            const n2 = s2.notifications ?? [];
-            n2.push({
+        for (const reminder of state.reminders ?? []) {
+          if (!reminder.done && !reminder.fired && reminder.dueAt <= now) {
+            reminder.fired = true;
+            notifications.push({
               id: makeId('ntf'),
-              kind: 'routine',
-              title: `Routine: ${routine.prompt.slice(0, 50)}`,
-              body: text.slice(0, 2000),
-              at: Date.now(),
+              kind: 'reminder',
+              title: 'Reminder',
+              body: reminder.text,
+              at: now,
               delivered: false,
             });
-            s2.notifications = n2.slice(-100);
-            store.write(userId, s2);
-          })
+            dirty = true;
+          }
+        }
+
+        for (const routine of state.routines ?? []) {
+          if (!routine.enabled || routine.nextRunAt > now) continue;
+          dirty = true;
+          if (routine.repeat === 'once') {
+            routine.enabled = false;
+          } else {
+            routine.nextRunAt = nextRunTime(routine.timeHHMM, routine.repeat, now);
+          }
+          dueRoutines.push({ prompt: routine.prompt });
+        }
+
+        if (notifications.length > 0) {
+          state.notifications = notifications.slice(-100);
+        }
+        if (dirty) store.write(userId, state);
+      });
+
+      for (const routine of dueRoutines) {
+        void runRoutine(userId, routine.prompt)
+          .then((text) =>
+            withUserLock(userId, () => {
+              const s2 = store.read(userId);
+              const n2 = s2.notifications ?? [];
+              n2.push({
+                id: makeId('ntf'),
+                kind: 'routine',
+                title: `Routine: ${routine.prompt.slice(0, 50)}`,
+                body: text.slice(0, 2000),
+                at: Date.now(),
+                delivered: false,
+              });
+              s2.notifications = n2.slice(-100);
+              store.write(userId, s2);
+            })
+          )
           .catch(() => {
             /* best effort */
           });
       }
-
-      if (notifications.length > 0) {
-        state.notifications = notifications.slice(-100);
-      }
-      if (dirty) store.write(userId, state);
     }
   };
 

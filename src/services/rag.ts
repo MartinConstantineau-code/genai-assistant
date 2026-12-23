@@ -1,7 +1,17 @@
 import type { IndexedDocument, RagChunk } from '../types';
+import { fetchEmbeddings } from './agent';
+import { fetchLocalServerEmbeddings } from './localAi';
 
 const CHUNK_SIZE = 1200;
 const CHUNK_OVERLAP = 200;
+const LOCAL_VEC_DIM = 256;
+
+export interface RagEmbeddingOptions {
+  preferLocalAi?: boolean;
+  localAiProvider?: 'webgpu' | 'chrome-ai' | 'ollama';
+  localServerUrl?: string;
+  localEmbedModel?: string;
+}
 
 export function chunkText(text: string): string[] {
   const normalized = text.replace(/\s+/g, ' ').trim();
@@ -17,6 +27,55 @@ export function chunkText(text: string): string[] {
   return chunks;
 }
 
+function fnv1aHash(str: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+/**
+ * Computes a fast, deterministic 256-dim L2-normalized local hybrid vector
+ * (words + word bigrams + character trigrams) completely offline so local RAG
+ * handles partial matches, inflections, and typos with zero network dependency.
+ */
+export function computeLocalHybridVector(text: string): number[] {
+  const vec = new Float32Array(LOCAL_VEC_DIM);
+  const tokens = tokenize(text);
+  if (tokens.length === 0) return [];
+
+  const addFeature = (feat: string, weight: number) => {
+    const h = fnv1aHash(feat);
+    const idx = h % LOCAL_VEC_DIM;
+    const sign = (h & 0x8000) === 0 ? 1 : -1;
+    vec[idx] += sign * weight;
+  };
+
+  for (let i = 0; i < tokens.length; i++) {
+    const w = tokens[i];
+    addFeature(`w:${w}`, 2.0);
+    if (i + 1 < tokens.length) {
+      addFeature(`b:${w}_${tokens[i + 1]}`, 1.4);
+    }
+    const padded = `^${w}$`;
+    for (let c = 0; c <= padded.length - 3; c++) {
+      addFeature(`g:${padded.slice(c, c + 3)}`, 0.45);
+    }
+  }
+
+  let normSq = 0;
+  for (let i = 0; i < LOCAL_VEC_DIM; i++) normSq += vec[i] * vec[i];
+  const norm = Math.sqrt(normSq);
+  if (norm <= 0) return [];
+  const out = new Array<number>(LOCAL_VEC_DIM);
+  for (let i = 0; i < LOCAL_VEC_DIM; i++) {
+    out[i] = Math.round((vec[i] / norm) * 10000) / 10000;
+  }
+  return out;
+}
+
 export function indexDocumentText(
   name: string,
   text: string,
@@ -28,6 +87,7 @@ export function indexDocumentText(
     docName: name,
     chunkIndex: idx,
     content,
+    embedding: computeLocalHybridVector(content),
   }));
   return {
     name,
@@ -35,6 +95,68 @@ export function indexDocumentText(
     sizeBytes: sizeBytes ?? new Blob([text]).size,
     chunks,
   };
+}
+
+/**
+ * Local-first document indexing:
+ * 1) Always computes instant 256-dim local hybrid vectors offline.
+ * 2) If local Ollama/LM Studio is active, upgrades vectors locally via Ollama embeddings.
+ * 3) Otherwise, if online and not in local-only mode, optionally upgrades with cloud embeddings.
+ */
+export async function indexDocumentTextAsync(
+  name: string,
+  text: string,
+  sizeBytes?: number,
+  options?: RagEmbeddingOptions
+): Promise<IndexedDocument> {
+  const doc = indexDocumentText(name, text, sizeBytes);
+  if (doc.chunks.length === 0) return doc;
+
+  const BATCH = 24;
+  const useLocalServer =
+    options?.localAiProvider === 'ollama' &&
+    Boolean(options?.localServerUrl) &&
+    Boolean(options?.localEmbedModel);
+
+  for (let i = 0; i < Math.min(doc.chunks.length, 72); i += BATCH) {
+    const slice = doc.chunks.slice(i, i + BATCH);
+    const texts = slice.map((c) => c.content);
+    let vectors: number[][] | null = null;
+
+    if (useLocalServer) {
+      vectors = await fetchLocalServerEmbeddings(
+        options!.localServerUrl!,
+        texts,
+        options!.localEmbedModel
+      );
+    }
+
+    if (!vectors && !options?.preferLocalAi && (typeof navigator === 'undefined' || navigator.onLine)) {
+      vectors = await fetchEmbeddings(texts);
+    }
+
+    if (!vectors) break;
+    for (let j = 0; j < slice.length; j++) {
+      if (Array.isArray(vectors[j]) && vectors[j].length > 0) {
+        slice[j].embedding = vectors[j];
+      }
+    }
+  }
+  return doc;
+}
+
+export function cosineSimilarity(a: number[], b: number[]): number {
+  if (a.length === 0 || a.length !== b.length) return 0;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    normA += a[i] * a[i];
+    normB += b[i] * b[i];
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom > 0 ? dot / denom : 0;
 }
 
 /**
@@ -62,20 +184,41 @@ export interface RagHit {
   score: number;
 }
 
-export function retrieveRelevantChunks(
+function scoreChunks(
   query: string,
   documents: IndexedDocument[],
-  topK = 3
+  externalQueryEmbedding: number[] | null,
+  topK: number
 ): RagHit[] {
   if (!documents.length) return [];
-  const queryTokens = tokenize(query);
-  if (queryTokens.length === 0) return [];
-  const uniqueQuery = Array.from(new Set(queryTokens));
-
-  const allChunks = documents.flatMap((d) => d.chunks);
+  const allChunks: RagChunk[] = documents.flatMap((d) => {
+    const base = [...d.chunks];
+    if (Array.isArray(d.annotations) && d.annotations.length > 0) {
+      const annSummary = d.annotations
+        .map((a, idx) => {
+          const loc = a.page ? `Page ${a.page}` : 'Excerpt';
+          const quote = a.quote ? ` "${a.quote}"` : '';
+          const note = a.note ? ` — Note: ${a.note}` : '';
+          return `Annotation ${idx + 1} (${loc}):${quote}${note}`;
+        })
+        .join('\n');
+      const annContent = `User PDF/document highlights and annotations for ${d.name}:\n${annSummary}`;
+      base.push({
+        id: `${d.name}#annotations`,
+        docName: `${d.name} (Annotations)`,
+        chunkIndex: d.chunks.length,
+        content: annContent,
+        embedding: computeLocalHybridVector(annContent),
+      });
+    }
+    return base;
+  });
   if (allChunks.length === 0) return [];
 
-  // Compute document frequency across chunks for IDF weighting
+  const queryTokens = tokenize(query);
+  const uniqueQuery = Array.from(new Set(queryTokens));
+  const localQueryVec = computeLocalHybridVector(query);
+
   const df = new Map<string, number>();
   const chunkTokenMaps = allChunks.map((chunk) => {
     const tokens = tokenize(chunk.content);
@@ -93,7 +236,7 @@ export function retrieveRelevantChunks(
   const scored: RagHit[] = [];
 
   for (const item of chunkTokenMaps) {
-    let score = 0;
+    let lexicalScore = 0;
     let matchedTerms = 0;
     const lowerContent = item.chunk.content.toLowerCase();
     const lowerDocName = item.chunk.docName.toLowerCase();
@@ -103,27 +246,92 @@ export function retrieveRelevantChunks(
       if (tf > 0) {
         matchedTerms++;
         const idf = Math.log((N + 1) / ((df.get(term) ?? 0) + 1)) + 1;
-        score += (tf / Math.sqrt(item.length)) * idf;
+        lexicalScore += (tf / Math.sqrt(item.length)) * idf;
       } else if (lowerDocName.includes(term)) {
         matchedTerms++;
-        score += 0.45;
+        lexicalScore += 0.45;
       } else if (term.length >= 4 && lowerContent.includes(term)) {
         matchedTerms++;
-        score += 0.25;
+        lexicalScore += 0.25;
       }
     }
 
-    if (matchedTerms > 0 && score > 0.12) {
+    const chunkEmb = item.chunk.embedding;
+    let semanticScore = 0;
+    if (chunkEmb && chunkEmb.length > 0) {
+      if (externalQueryEmbedding && externalQueryEmbedding.length === chunkEmb.length) {
+        semanticScore = cosineSimilarity(externalQueryEmbedding, chunkEmb);
+      } else if (localQueryVec.length === chunkEmb.length) {
+        semanticScore = cosineSimilarity(localQueryVec, chunkEmb);
+      }
+    } else if (localQueryVec.length > 0) {
+      const fallbackVec = computeLocalHybridVector(item.chunk.content);
+      semanticScore = cosineSimilarity(localQueryVec, fallbackVec);
+    }
+
+    const isExternalDense =
+      Boolean(externalQueryEmbedding) &&
+      Boolean(chunkEmb) &&
+      chunkEmb!.length === externalQueryEmbedding!.length &&
+      chunkEmb!.length !== LOCAL_VEC_DIM;
+
+    const combined = isExternalDense
+      ? semanticScore * 2.2 + Math.min(lexicalScore, 2.5) * 0.45
+      : lexicalScore + semanticScore * 1.15;
+
+    const semanticThreshold = isExternalDense ? 0.42 : 0.28;
+    if ((matchedTerms > 0 && lexicalScore > 0.12) || semanticScore >= semanticThreshold) {
       scored.push({
         content: item.chunk.content,
         document: item.chunk.docName,
-        score,
+        score: combined,
       });
     }
   }
 
   scored.sort((a, b) => b.score - a.score);
   return scored.slice(0, topK);
+}
+
+export function retrieveRelevantChunks(
+  query: string,
+  documents: IndexedDocument[],
+  topK = 3
+): RagHit[] {
+  return scoreChunks(query, documents, null, topK);
+}
+
+export async function retrieveRelevantChunksAsync(
+  query: string,
+  documents: IndexedDocument[],
+  topK = 3,
+  options?: RagEmbeddingOptions
+): Promise<RagHit[]> {
+  if (!documents.length) return [];
+  const hasDenseEmbeddings = documents.some((d) =>
+    d.chunks.some((c) => Array.isArray(c.embedding) && c.embedding.length > 0 && c.embedding.length !== LOCAL_VEC_DIM)
+  );
+  let queryEmbedding: number[] | null = null;
+
+  if (hasDenseEmbeddings && query.trim().length >= 3) {
+    if (options?.localAiProvider === 'ollama' && options.localServerUrl && options.localEmbedModel) {
+      const localVecs = await fetchLocalServerEmbeddings(
+        options.localServerUrl,
+        [query.trim()],
+        options.localEmbedModel
+      );
+      if (localVecs?.[0]?.length) {
+        queryEmbedding = localVecs[0];
+      }
+    }
+    if (!queryEmbedding && !options?.preferLocalAi && (typeof navigator === 'undefined' || navigator.onLine)) {
+      const vectors = await fetchEmbeddings([query.trim()]);
+      if (vectors && vectors[0] && vectors[0].length > 0) {
+        queryEmbedding = vectors[0];
+      }
+    }
+  }
+  return scoreChunks(query, documents, queryEmbedding, topK);
 }
 
 export function formatRagContext(hits: RagHit[]): string {

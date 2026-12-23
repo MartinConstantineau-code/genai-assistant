@@ -4,6 +4,7 @@ import type {
   MoodEntry,
   ConversationTemplate,
 } from '../types';
+import { loadTombstones, saveTombstones } from './storage';
 
 const USER_KEY = 'nova_user_id_v1';
 
@@ -38,6 +39,9 @@ export interface SyncSnapshot {
   achievements: string[];
   customTemplates: ConversationTemplate[];
   totalMessages: number;
+  deletedConversationIds?: string[];
+  deletedDocumentNames?: string[];
+  deletedMemories?: string[];
 }
 
 function headers(): Record<string, string> {
@@ -60,49 +64,123 @@ export async function pullSyncState(): Promise<Partial<SyncSnapshot> | null> {
   }
 }
 
-/** Pushes the local snapshot; the server union-merges and returns the
- *  canonical merged state, which callers should adopt. */
+/** Pushes the local snapshot (plus tombstones); the server merges and returns
+ *  the canonical state. Strips heavy embedding floats on the wire to stay fast. */
 export async function pushSyncState(snapshot: SyncSnapshot): Promise<SyncSnapshot | null> {
   try {
+    const tombstones = loadTombstones();
+    const wirePayload: SyncSnapshot = {
+      ...snapshot,
+      documents: snapshot.documents.map((d) => ({
+        ...d,
+        chunks: d.chunks.map(({ embedding: _emb, ...rest }) => rest),
+      })),
+      deletedConversationIds: tombstones.conversations,
+      deletedDocumentNames: tombstones.documents,
+      deletedMemories: tombstones.memories,
+    };
     const res = await fetch('/api/sync/push', {
       method: 'POST',
       headers: headers(),
-      body: JSON.stringify(snapshot),
+      body: JSON.stringify(wirePayload),
     });
     if (!res.ok) return null;
     const data = await res.json();
-    return (data.state as SyncSnapshot) ?? null;
+    const merged = (data.state as SyncSnapshot) ?? null;
+    if (merged) {
+      saveTombstones({
+        conversations: [
+          ...tombstones.conversations,
+          ...(merged.deletedConversationIds ?? []),
+        ],
+        documents: [
+          ...tombstones.documents,
+          ...(merged.deletedDocumentNames ?? []),
+        ],
+        memories: [
+          ...tombstones.memories,
+          ...(merged.deletedMemories ?? []),
+        ],
+      });
+    }
+    return merged;
   } catch {
     return null;
   }
 }
 
-/** Merges a server snapshot into local state using the same union rules as
- *  the server (conversations by id+updatedAt; sets unioned). */
+/** Merges a server snapshot into local state using the same tombstone-aware
+ *  rules as the server (conversations by id+updatedAt; deletions honored). */
 export function mergeServerIntoLocal(
   local: SyncSnapshot,
   server: Partial<SyncSnapshot>
 ): SyncSnapshot {
+  const tombstones = loadTombstones();
+  const deletedConvs = new Set<string>([
+    ...tombstones.conversations,
+    ...(server.deletedConversationIds ?? []),
+  ]);
+  const deletedDocs = new Set<string>([
+    ...tombstones.documents,
+    ...(server.deletedDocumentNames ?? []),
+  ]);
+  const deletedMems = new Set<string>([
+    ...tombstones.memories.map((m) => m.toLowerCase()),
+    ...(server.deletedMemories ?? []).map((m) => m.toLowerCase()),
+  ]);
+
+  saveTombstones({
+    conversations: Array.from(deletedConvs),
+    documents: Array.from(deletedDocs),
+    memories: Array.from(deletedMems),
+  });
+
   const convMap = new Map<string, Conversation>();
-  for (const c of local.conversations) convMap.set(c.id, c);
+  for (const c of local.conversations) {
+    if (!deletedConvs.has(c.id)) convMap.set(c.id, c);
+  }
   for (const c of server.conversations ?? []) {
+    if (deletedConvs.has(c.id)) continue;
     const existing = convMap.get(c.id);
     if (!existing || c.updatedAt >= existing.updatedAt) convMap.set(c.id, c);
   }
 
   const memSet = new Map<string, string>();
-  for (const m of local.memories) memSet.set(m.toLowerCase(), m);
-  for (const m of server.memories ?? []) memSet.set(m.toLowerCase(), m);
+  for (const m of local.memories) {
+    if (!deletedMems.has(m.toLowerCase())) memSet.set(m.toLowerCase(), m);
+  }
+  for (const m of server.memories ?? []) {
+    if (!deletedMems.has(m.toLowerCase())) memSet.set(m.toLowerCase(), m);
+  }
 
   const moodMap = new Map<string, MoodEntry>();
   for (const m of local.moods) moodMap.set(m.id, m);
   for (const m of server.moods ?? []) moodMap.set(m.id, m);
 
   const docMap = new Map<string, IndexedDocument>();
-  for (const d of local.documents) docMap.set(d.name, d);
+  for (const d of local.documents) {
+    if (!deletedDocs.has(d.name)) docMap.set(d.name, d);
+  }
   for (const d of server.documents ?? []) {
+    if (deletedDocs.has(d.name)) continue;
     const existing = docMap.get(d.name);
-    if (!existing || d.addedAt >= existing.addedAt) docMap.set(d.name, d);
+    // Preserve local semantic embeddings, local PDF blob flag, and merge annotations by id
+    if (!existing) {
+      docMap.set(d.name, d);
+    } else {
+      const mergedAnnMap = new Map<string, NonNullable<IndexedDocument['annotations']>[number]>();
+      for (const a of existing.annotations ?? []) mergedAnnMap.set(a.id, a);
+      for (const a of d.annotations ?? []) mergedAnnMap.set(a.id, a);
+      const mergedAnnotations = Array.from(mergedAnnMap.values()).sort(
+        (a, b) => a.createdAt - b.createdAt
+      );
+      const base = d.addedAt > existing.addedAt ? d : existing;
+      docMap.set(d.name, {
+        ...base,
+        hasPdfBlob: existing.hasPdfBlob || base.hasPdfBlob,
+        annotations: mergedAnnotations.length > 0 ? mergedAnnotations : undefined,
+      });
+    }
   }
 
   const tplMap = new Map<string, ConversationTemplate>();

@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   Conversation,
   ConversationTemplate,
+  DocumentAnnotation,
   IndexedDocument,
   MoodEntry,
   NovaSettings,
@@ -15,23 +16,30 @@ import {
 } from './services/novaData';
 import {
   formatRagContext,
-  indexDocumentText,
-  retrieveRelevantChunks,
+  indexDocumentTextAsync,
+  retrieveRelevantChunksAsync,
 } from './services/rag';
 import {
+  clearDeletedDocument,
+  clearDeletedMemory,
   computeJournalStreak,
   exportAllBackup,
   getDayKey,
   importAllBackup,
   loadAchievements,
   loadConversations,
+  loadConversationsFromIdb,
   loadCustomTemplates,
   loadDocuments,
+  loadDocumentsFromIdb,
   loadJournalDays,
   loadMemories,
   loadMoods,
   loadSettings,
   loadTotalMessages,
+  recordDeletedConversation,
+  recordDeletedDocument,
+  recordDeletedMemory,
   saveAchievements,
   saveConversations,
   saveCustomTemplates,
@@ -43,20 +51,28 @@ import {
   saveTotalMessages,
 } from './services/storage';
 import { streamChat } from './services/api';
-import { getUserId, mergeServerIntoLocal, pullSyncState, pushSyncState } from './services/sync';
+import { fetchAgentOverview } from './services/agent';
+import { mergeServerIntoLocal, pullSyncState, pushSyncState } from './services/sync';
 import { pollNotifications } from './services/notifications';
 import { OnboardingScreen } from './components/OnboardingScreen';
 import { LockScreen, getStoredPinHash } from './components/LockScreen';
 import { decryptBackup, encryptBackup, isEncryptedBackup } from './services/crypto';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
+import { AutomationView } from './components/AutomationView';
+import { MediaGalleryView } from './components/MediaGalleryView';
+import { VoiceModeOverlay } from './components/VoiceModeOverlay';
 import { DocumentsView } from './components/DocumentsView';
 import { MemoriesView } from './components/MemoriesView';
 import { WellbeingView } from './components/WellbeingView';
 import { AchievementsView, StarredView } from './components/AchievementsView';
 import { SettingsView } from './components/SettingsView';
 import { OfflineIndicator } from './components/PWAInstallButton';
-import { MobileBottomNav } from './components/MobileBottomNav';
+import { CommandPalette } from './components/CommandPalette';
+import { speakWithFallback, stopAllSpeech } from './services/voice';
+import { deletePdfBlob } from './services/idb';
+import { exportConversationAsPdf } from './services/pdfExport';
+import { streamLocalChat } from './services/localAi';
 
 function makeId(prefix = 'id'): string {
   return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -93,17 +109,6 @@ export function smartTitle(text: string): string {
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
-function stripMarkdownForSpeech(text: string): string {
-  return text
-    .replace(/```[\s\S]*?```/g, ' code block ')
-    .replace(/`([^`]+)`/g, '$1')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/[*_~#>]+/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
 export function App() {
   const handleSendMessageRef = React.useRef<((text: string, image?: string) => void) | null>(null);
   const [settings, setSettings] = useState<NovaSettings>(() => loadSettings());
@@ -128,8 +133,36 @@ export function App() {
   const [activeView, setActiveView] = useState<ActiveView>('chat');
   const [locked, setLocked] = useState(() => getStoredPinHash() !== null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [voiceModeOpen, setVoiceModeOpen] = useState(false);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [initialReaderDoc, setInitialReaderDoc] = useState<string | null>(null);
+  const [pendingRemindersCount, setPendingRemindersCount] = useState(0);
   const [isSending, setIsSending] = useState(false);
+  const [activeTool, setActiveTool] = useState<string | null>(null);
+  const [localModelStatus, setLocalModelStatus] = useState<{
+    label: string;
+    progress: number | null;
+  } | null>(null);
+  const abortControllerRef = React.useRef<AbortController | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  const mediaCount = useMemo(
+    () =>
+      conversations.reduce(
+        (sum, c) => sum + c.messages.filter((m) => Boolean(m.imageDataUrl)).length,
+        0
+      ),
+    [conversations]
+  );
+
+  // Load initial pending reminders count for badges
+  useEffect(() => {
+    void fetchAgentOverview()
+      .then((ov) => setPendingRemindersCount(ov.reminders.filter((r) => !r.done).length))
+      .catch(() => {
+        /* offline */
+      });
+  }, []);
 
   // Ensure activeConvId always points to an existing conversation
   useEffect(() => {
@@ -149,23 +182,42 @@ export function App() {
   useEffect(() => saveCustomTemplates(customTemplates), [customTemplates]);
   useEffect(() => saveTotalMessages(totalMessages), [totalMessages]);
 
-  // Cloud sync: pull once on startup, then debounce-push local changes.
+  // Hydrate full-fidelity IndexedDB data (images + semantic embeddings) first,
+  // then pull cloud sync state and merge without resurrecting tombstoned deletions.
   const syncReadyRef = React.useRef(false);
   const firstSyncDone = React.useRef(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      const [idbConvs, idbDocs] = await Promise.all([
+        loadConversationsFromIdb(),
+        loadDocumentsFromIdb(),
+      ]);
+      if (cancelled) return;
+
+      const baseConvs =
+        idbConvs && idbConvs.length > 0 ? idbConvs : loadConversations();
+      const baseDocs =
+        idbDocs && idbDocs.length > 0 ? idbDocs : loadDocuments();
+
+      if (idbConvs && idbConvs.length > 0) {
+        setConversations(idbConvs);
+      }
+      if (idbDocs && idbDocs.length > 0) {
+        setDocuments(idbDocs);
+      }
+
       const server = await pullSyncState();
       if (cancelled || !server) {
         syncReadyRef.current = true;
         return;
       }
       const local = {
-        conversations: loadConversations(),
+        conversations: baseConvs,
         memories: loadMemories(),
         moods: loadMoods(),
-        documents: loadDocuments(),
+        documents: baseDocs,
         journalDays: loadJournalDays(),
         achievements: loadAchievements(),
         customTemplates: loadCustomTemplates(),
@@ -206,13 +258,26 @@ export function App() {
     return () => window.clearTimeout(handle);
   }, [conversations, memories, moods, documents, journalDays, achievements, customTemplates, totalMessages]);
 
-  // Apply theme and accessibility text scaling
+  // Apply theme, accent tint, chat bubble style, and accessibility text scaling
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle('theme-dark', settings.darkMode);
     root.classList.toggle('theme-high-contrast', settings.highContrast);
+    root.dataset.accent = settings.accentTint ?? 'teal';
+    root.dataset.bubbleStyle = settings.bubbleTintStyle ?? 'soft';
+    root.dataset.font = settings.fontFamily ?? 'system';
+    const clampedRadius = Math.max(4, Math.min(28, Number(settings.chatBubbleRadius ?? 18)));
+    root.style.setProperty('--nova-bubble-radius', `${clampedRadius}px`);
     root.style.fontSize = `${Math.round(settings.textScale * 100)}%`;
-  }, [settings.darkMode, settings.highContrast, settings.textScale]);
+  }, [
+    settings.darkMode,
+    settings.highContrast,
+    settings.textScale,
+    settings.fontFamily,
+    settings.accentTint,
+    settings.bubbleTintStyle,
+    settings.chatBubbleRadius,
+  ]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -261,14 +326,27 @@ export function App() {
     };
   }, [showToast]);
 
-  const speakText = useCallback((text: string) => {
-    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-    window.speechSynthesis.cancel();
-    const cleaned = stripMarkdownForSpeech(text);
-    if (!cleaned) return;
-    const utterance = new SpeechSynthesisUtterance(cleaned);
-    window.speechSynthesis.speak(utterance);
+  // Global Ctrl+K / Cmd+K shortcut for instant local Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
+
+  const speakText = useCallback(
+    (text: string) => {
+      void speakWithFallback(text, {
+        voiceEngine: settings.voiceEngine ?? 'auto',
+        voiceName: settings.voiceName ?? 'Zephyr',
+      });
+    },
+    [settings.voiceEngine, settings.voiceName]
+  );
 
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConvId) ?? conversations[0],
@@ -297,21 +375,30 @@ export function App() {
   const updateSettings = useCallback((patch: Partial<NovaSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
-      if (!next.speakReplies && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        window.speechSynthesis.cancel();
+      if (!next.speakReplies) {
+        stopAllSpeech();
       }
       return next;
     });
   }, []);
 
   const handleNewConversation = useCallback(() => {
+    const existingEmpty = conversations.find(
+      (c) => c.messages.length === 0 && !c.instructions && c.title === 'New chat'
+    );
+    if (existingEmpty) {
+      setActiveConvId(existingEmpty.id);
+      setActiveView('chat');
+      return;
+    }
     const conv = createEmptyConversation();
     setConversations((prev) => [conv, ...prev]);
     setActiveConvId(conv.id);
     setActiveView('chat');
-  }, []);
+  }, [conversations]);
 
   const handleDeleteConversation = useCallback((id: string) => {
+    recordDeletedConversation(id);
     setConversations((prev) => {
       const next = prev.filter((c) => c.id !== id);
       return next.length > 0 ? next : [createEmptyConversation()];
@@ -339,6 +426,7 @@ export function App() {
     (fact: string) => {
       const trimmed = fact.trim();
       if (!trimmed) return;
+      clearDeletedMemory(trimmed);
       setMemories((prev) => {
         if (prev.some((m) => m.toLowerCase() === trimmed.toLowerCase())) return prev;
         if (prev.length >= 50) return prev;
@@ -353,7 +441,12 @@ export function App() {
   const handleForgetMemoryQuery = useCallback((query: string) => {
     const q = query.trim().toLowerCase();
     if (!q) return;
-    setMemories((prev) => prev.filter((m) => !m.toLowerCase().includes(q)));
+    setMemories((prev) => {
+      for (const m of prev) {
+        if (m.toLowerCase().includes(q)) recordDeletedMemory(m);
+      }
+      return prev.filter((m) => !m.toLowerCase().includes(q));
+    });
   }, []);
 
   const handleLogMood = useCallback(
@@ -372,20 +465,58 @@ export function App() {
   );
 
   const handleImportDocument = useCallback(
-    (name: string, content: string, sizeBytes?: number) => {
-      const indexed = indexDocumentText(name, content, sizeBytes);
+    async (
+      name: string,
+      content: string,
+      sizeBytes?: number,
+      options?: { hasPdfBlob?: boolean }
+    ) => {
+      clearDeletedDocument(name);
+      const indexed = await indexDocumentTextAsync(name, content, sizeBytes, {
+        preferLocalAi: settings.preferLocalAi,
+        localAiProvider: settings.localAiProvider,
+        localServerUrl: settings.localServerUrl,
+        localEmbedModel: settings.localEmbedModel,
+      });
       setDocuments((prev) => {
+        const existing = prev.find((d) => d.name === name);
         const withoutDup = prev.filter((d) => d.name !== name);
-        return [indexed, ...withoutDup];
+        const merged: IndexedDocument = {
+          ...indexed,
+          hasPdfBlob: options?.hasPdfBlob ?? existing?.hasPdfBlob,
+          annotations: existing?.annotations,
+        };
+        return [merged, ...withoutDup];
       });
       if (indexed.chunks.length > 0) {
         unlockAchievement('doc_first');
       }
     },
-    [unlockAchievement]
+    [
+      unlockAchievement,
+      settings.preferLocalAi,
+      settings.localAiProvider,
+      settings.localServerUrl,
+      settings.localEmbedModel,
+    ]
+  );
+
+  const handleUpdateDocumentAnnotations = useCallback(
+    (docName: string, annotations: DocumentAnnotation[]) => {
+      setDocuments((prev) =>
+        prev.map((d) =>
+          d.name === docName
+            ? { ...d, annotations: annotations.length > 0 ? annotations : undefined }
+            : d
+        )
+      );
+    },
+    []
   );
 
   const handleDeleteDocument = useCallback((name: string) => {
+    recordDeletedDocument(name);
+    void deletePdfBlob(name);
     setDocuments((prev) => prev.filter((d) => d.name !== name));
   }, []);
 
@@ -462,8 +593,15 @@ export function App() {
         });
       }
 
-      // Retrieve relevant document chunks locally for RAG citations
-      const ragHits = text ? retrieveRelevantChunks(text, documents, 3) : [];
+      // Retrieve relevant document chunks (hybrid semantic + TF-IDF) for RAG citations
+      const ragHits = text
+        ? await retrieveRelevantChunksAsync(text, documents, 3, {
+            preferLocalAi: settings.preferLocalAi,
+            localAiProvider: settings.localAiProvider,
+            localServerUrl: settings.localServerUrl,
+            localEmbedModel: settings.localEmbedModel,
+          })
+        : [];
       const ragContext = formatRagContext(ragHits);
       const docSources = Array.from(new Set(ragHits.map((h) => h.document)));
 
@@ -476,6 +614,10 @@ export function App() {
       });
 
       setIsSending(true);
+      setActiveTool(null);
+      setLocalModelStatus(null);
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
 
       // Shell assistant message that streaming tokens append into.
       const assistantMsgId = makeId('msg');
@@ -523,70 +665,188 @@ export function App() {
 
       appendAssistantShell();
 
-      await streamChat(
-        {
-          message: text,
-          imageDataUrl,
-          history: activeConversation.messages.map((m) => ({
-            role: m.role,
-            text: m.text,
-            imageDataUrl: m.imageDataUrl,
-          })),
-          systemInstruction,
-          ragContext,
-          webSearch: settings.webSearch,
-          disabledTools: activeFocusMode.disabledTools,
-          clientTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        },
-        {
-          onToken: (token) => {
-            streamedText += token;
-            const snapshot = streamedText;
-            patchAssistant({ text: snapshot });
+      const runLocalGeneration = async (reasonToast?: string) => {
+        if (reasonToast) showToast(reasonToast);
+        streamedText = '';
+        streamFinished = false;
+        streamErrored = false;
+        patchAssistant({ text: '', error: false });
+        await streamLocalChat(
+          {
+            provider: settings.localAiProvider ?? 'webgpu',
+            webGpuModel: settings.webGpuModel || 'Llama-3.2-1B-Instruct-q4f16_1-MLC',
+            localServerUrl: settings.localServerUrl || 'http://localhost:11434',
+            localServerModel: settings.localServerModel || 'llama3.2',
           },
-          onDone: ({ actions, toolsUsed, webSources }) => {
-            streamFinished = true;
-            let generatedImage: string | undefined;
-            for (const action of actions ?? []) {
-              if (action.type === 'open_url' && action.url) {
-                window.open(action.url, '_self');
-                showToast(action.label ?? 'Opening…');
-              } else if (action.type === 'generated_image' && action.dataUrl) {
-                generatedImage = action.dataUrl;
-                unlockAchievement('image_first');
-              } else if (action.type === 'remember' && action.fact) {
-                handleAddMemory(action.fact);
-                showToast(`Remembered: "${action.fact}"`);
-              } else if (action.type === 'forget' && action.query) {
-                handleForgetMemoryQuery(action.query);
-                showToast(`Forgot memories matching "${action.query}"`);
-              } else if (action.type === 'log_mood' && typeof action.mood === 'number') {
-                handleLogMood(action.mood, action.note ?? '');
+          {
+            message: imageDataUrl
+              ? `${text || 'User attached an image.'}\n\n[Note: local text-only model active; image pixels are not visible in local mode.]`
+              : text,
+            history: activeConversation.messages.map((m) => ({
+              role: m.role,
+              text: m.text,
+            })),
+            systemInstruction,
+            ragContext,
+          },
+          {
+            onProgress: (p) => {
+              setLocalModelStatus({
+                label: p.text,
+                progress: typeof p.progress === 'number' && p.progress > 0 ? p.progress : null,
+              });
+            },
+            onToken: (token) => {
+              setLocalModelStatus(null);
+              const next = streamedText ? streamedText + token : token.replace(/^\s+/, '');
+              if (!next) return;
+              streamedText = next;
+              patchAssistant({ text: streamedText, error: false });
+            },
+            onDone: () => {
+              setLocalModelStatus(null);
+              streamFinished = true;
+              if (!streamedText.trim()) {
+                patchAssistant({ text: 'Done.', error: false });
+                streamedText = 'Done.';
               }
-            }
-            patchAssistant({
-              webSources: webSources.length > 0 ? webSources : undefined,
-              toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
-              ...(generatedImage ? { imageDataUrl: generatedImage } : {}),
-            });
-            if (!streamedText.trim()) {
-              patchAssistant({ text: 'Done.' });
-              streamedText = 'Done.';
-            }
-            if (settings.speakReplies) {
-              speakText(streamedText);
-            }
+              if (settings.speakReplies) {
+                speakText(streamedText);
+              }
+            },
+            onError: (error) => {
+              setLocalModelStatus(null);
+              streamErrored = true;
+              patchAssistant({ text: error, error: true });
+            },
           },
-          onError: (error) => {
-            streamErrored = true;
-            patchAssistant({ text: error, error: true });
-          },
-        }
-      );
+          controller.signal
+        );
+      };
 
-      if (!streamFinished && !streamErrored && !streamedText) {
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      const shouldStartLocal =
+        Boolean(settings.preferLocalAi) ||
+        (isOffline && settings.autoFallbackToLocal !== false);
+
+      if (shouldStartLocal) {
+        await runLocalGeneration(
+          !settings.preferLocalAi && isOffline
+            ? 'Offline — switched to on-device / local AI'
+            : undefined
+        );
+      } else {
+        let cloudFailedError: string | null = null;
+        await streamChat(
+          {
+            message: text,
+            imageDataUrl,
+            history: activeConversation.messages.map((m) => ({
+              role: m.role,
+              text: m.text,
+              imageDataUrl: m.imageDataUrl,
+            })),
+            systemInstruction,
+            ragContext,
+            webSearch: settings.webSearch,
+            thinkingMode: settings.thinkingMode ?? 'fast',
+            disabledTools: activeFocusMode.disabledTools,
+            clientTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          },
+          {
+            onTool: (toolName) => {
+              setActiveTool(toolName);
+            },
+            onToken: (token) => {
+              setActiveTool(null);
+              streamedText += token;
+              const snapshot = streamedText;
+              patchAssistant({ text: snapshot });
+            },
+            onDone: ({ actions, toolsUsed, webSources }) => {
+              streamFinished = true;
+              setActiveTool(null);
+              let generatedImage: string | undefined;
+              for (const action of actions ?? []) {
+                if (action.type === 'open_url' && action.url) {
+                  window.open(action.url, '_self');
+                  showToast(action.label ?? 'Opening…');
+                } else if (action.type === 'generated_image' && action.dataUrl) {
+                  generatedImage = action.dataUrl;
+                  unlockAchievement('image_first');
+                } else if (action.type === 'remember' && action.fact) {
+                  handleAddMemory(action.fact);
+                  showToast(`Remembered: "${action.fact}"`);
+                } else if (action.type === 'forget' && action.query) {
+                  handleForgetMemoryQuery(action.query);
+                  showToast(`Forgot memories matching "${action.query}"`);
+                } else if (action.type === 'log_mood' && typeof action.mood === 'number') {
+                  handleLogMood(action.mood, action.note ?? '');
+                }
+              }
+              patchAssistant({
+                webSources: webSources.length > 0 ? webSources : undefined,
+                toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+                ...(generatedImage ? { imageDataUrl: generatedImage } : {}),
+              });
+              if (!streamedText.trim()) {
+                patchAssistant({ text: 'Done.' });
+                streamedText = 'Done.';
+              }
+              if (settings.speakReplies) {
+                speakText(streamedText);
+              }
+            },
+            onError: (error) => {
+              streamErrored = true;
+              cloudFailedError = error;
+              setActiveTool(null);
+              const willFallback =
+                !streamedText.trim() &&
+                !controller.signal.aborted &&
+                settings.autoFallbackToLocal !== false;
+              if (!willFallback) {
+                patchAssistant({ text: error, error: true });
+              }
+            },
+          },
+          controller.signal
+        );
+
+        // Automatic fallback to local AI if cloud request failed before generating tokens
+        if (
+          cloudFailedError &&
+          !streamedText.trim() &&
+          !controller.signal.aborted &&
+          settings.autoFallbackToLocal !== false
+        ) {
+          setLocalModelStatus({
+            label: 'Cloud unavailable — starting on-device AI…',
+            progress: null,
+          });
+          await runLocalGeneration('Cloud unavailable — switching to on-device AI');
+        }
+      }
+
+      if (controller.signal.aborted) {
+        if (!streamedText.trim()) {
+          // Remove empty assistant placeholder if user cancelled before tokens arrived
+          setConversations((prev) =>
+            prev.map((c) =>
+              c.id === convId
+                ? { ...c, messages: c.messages.filter((m) => m.id !== assistantMsgId) }
+                : c
+            )
+          );
+        }
+      } else if (!streamFinished && !streamErrored && !streamedText) {
         patchAssistant({ text: 'No response from Nova.', error: true });
       }
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      setActiveTool(null);
+      setLocalModelStatus(null);
       setIsSending(false);
     },
     [
@@ -604,6 +864,10 @@ export function App() {
       speakText,
     ]
   );
+
+  const handleStopGenerating = useCallback(() => {
+    abortControllerRef.current?.abort();
+  }, []);
 
   handleSendMessageRef.current = (text: string, image?: string) => {
     void handleSendMessage(text, image);
@@ -665,6 +929,14 @@ export function App() {
     URL.revokeObjectURL(url);
   }, [activeConversation, settings.assistantName]);
 
+  const handleExportPdf = useCallback(() => {
+    if (!activeConversation) return;
+    showToast('Generating PDF…');
+    void exportConversationAsPdf(activeConversation, settings.assistantName || 'Nova')
+      .then(() => showToast('Exported chat as PDF'))
+      .catch(() => showToast('Could not export PDF'));
+  }, [activeConversation, settings.assistantName, showToast]);
+
   const handleRegenerate = useCallback(() => {
     if (!activeConversation || isSending) return;
     const msgs = activeConversation.messages;
@@ -691,8 +963,65 @@ export function App() {
     }, 50);
   }, [activeConversation, isSending]);
 
+  const handleEditMessage = useCallback(
+    (messageId: string, newText: string) => {
+      if (!activeConversation || isSending) return;
+      const idx = activeConversation.messages.findIndex((m) => m.id === messageId);
+      if (idx < 0) return;
+      const original = activeConversation.messages[idx];
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === activeConversation.id
+            ? {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.slice(0, idx),
+              }
+            : c
+        )
+      );
+      window.setTimeout(() => {
+        void handleSendMessageRef.current?.(newText, original.imageDataUrl);
+      }, 50);
+    },
+    [activeConversation, isSending]
+  );
+
+  const handleLogLiveTurn = useCallback(
+    (userText: string, assistantText: string) => {
+      if (!activeConversation) return;
+      const convId = activeConversation.id;
+      const now = Date.now();
+      const userMsg: ChatMessage = {
+        id: makeId('msg'),
+        role: 'user',
+        text: userText,
+        createdAt: now,
+      };
+      const assistantMsg: ChatMessage = {
+        id: makeId('msg'),
+        role: 'assistant',
+        text: assistantText,
+        createdAt: now + 1,
+      };
+      setConversations((prev) =>
+        prev.map((c) => {
+          if (c.id !== convId) return c;
+          const isFirst = c.messages.length === 0;
+          return {
+            ...c,
+            title: isFirst && c.title === 'New chat' ? smartTitle(userText) : c.title,
+            updatedAt: now + 1,
+            messages: [...c.messages, userMsg, assistantMsg],
+          };
+        })
+      );
+    },
+    [activeConversation]
+  );
+
   const handleExportBackup = useCallback(async (passphrase?: string) => {
-    const json = exportAllBackup();
+    const json = exportAllBackup({ conversations, documents });
     const payload = passphrase && passphrase.trim()
       ? await encryptBackup(json, passphrase.trim())
       : json;
@@ -703,7 +1032,7 @@ export function App() {
     a.download = `nova-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-  }, []);
+  }, [conversations, documents]);
 
   const handleImportBackup = useCallback(async (jsonText: string) => {
     let text = jsonText;
@@ -756,6 +1085,8 @@ export function App() {
         documentsCount={documents.length}
         memoriesCount={memories.length}
         starredCount={starredCount}
+        automationCount={pendingRemindersCount}
+        mediaCount={mediaCount}
         isOpenMobile={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
         onSelectConversation={(id) => {
@@ -767,41 +1098,93 @@ export function App() {
         onTogglePin={handleTogglePin}
         onStartTemplate={handleStartTemplate}
         onNavigate={(view) => setActiveView(view)}
+        onOpenCommandPalette={() => setCommandPaletteOpen(true)}
       />
 
-      <main className="flex-1 flex flex-col h-full min-w-0 relative">
+      <main className="flex-1 flex flex-col h-full min-h-0 min-w-0 relative overflow-hidden">
         {activeView === 'chat' && activeConversation && (
           <ChatView
             conversation={activeConversation}
             settings={settings}
             focusMode={activeFocusMode}
             isSending={isSending}
+            activeTool={activeTool}
+            localModelStatus={localModelStatus}
+            onStopGenerating={handleStopGenerating}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onToggleSpeak={() => updateSettings({ speakReplies: !settings.speakReplies })}
             onToggleWebSearch={() => updateSettings({ webSearch: !settings.webSearch })}
-            onOpenSettings={() => setActiveView('settings')}
+            onSelectAiMode={(mode) => {
+              if (mode === 'local') {
+                updateSettings({ preferLocalAi: true });
+              } else {
+                updateSettings({ preferLocalAi: false, thinkingMode: mode });
+              }
+            }}
             onNewConversation={handleNewConversation}
             onRenameConversation={handleRenameConversation}
             onSendMessage={handleSendMessage}
+            onEditMessage={handleEditMessage}
             onToggleStar={(msgId) => handleToggleStar(activeConversation.id, msgId)}
             onForkMessage={handleForkConversation}
             onRegenerate={handleRegenerate}
             onExportMarkdown={handleExportMarkdown}
+            onExportPdf={handleExportPdf}
             onSetInstructions={(instructions) =>
               handleSetInstructions(activeConversation.id, instructions)
             }
+            onOpenVoiceMode={() => {
+              unlockAchievement('voice_first');
+              setVoiceModeOpen(true);
+            }}
             onSpeakText={speakText}
             onVoiceUsed={() => unlockAchievement('voice_first')}
+          />
+        )}
+
+        {activeView === 'automation' && (
+          <AutomationView
+            onBack={() => setActiveView('chat')}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onOpenInChat={(prompt) => {
+              setActiveView('chat');
+              window.setTimeout(() => handleSendMessageRef.current?.(prompt), 60);
+            }}
+            onCountsChanged={(pending) => setPendingRemindersCount(pending)}
+          />
+        )}
+
+        {activeView === 'media' && (
+          <MediaGalleryView
+            conversations={conversations}
+            onBack={() => setActiveView('chat')}
+            onOpenMobileMenu={() => setMobileMenuOpen(true)}
+            onOpenConversation={(id) => {
+              setActiveConvId(id);
+              setActiveView('chat');
+            }}
           />
         )}
 
         {activeView === 'documents' && (
           <DocumentsView
             documents={documents}
+            initialSelectedDocName={initialReaderDoc}
+            onClearInitialSelectedDoc={() => setInitialReaderDoc(null)}
             onBack={() => setActiveView('chat')}
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onImportDocument={handleImportDocument}
             onDeleteDocument={handleDeleteDocument}
+            onUpdateAnnotations={handleUpdateDocumentAnnotations}
+            onAskAboutDocument={(docName, promptOverride) => {
+              setActiveView('chat');
+              window.setTimeout(() => {
+                handleSendMessageRef.current?.(
+                  promptOverride ??
+                    `Summarize the key points from my imported document "${docName}".`
+                );
+              }, 60);
+            }}
           />
         )}
 
@@ -813,9 +1196,18 @@ export function App() {
             onOpenMobileMenu={() => setMobileMenuOpen(true)}
             onAddMemory={handleAddMemory}
             onRemoveMemory={(idx) =>
-              setMemories((prev) => prev.filter((_, i) => i !== idx))
+              setMemories((prev) => {
+                const target = prev[idx];
+                if (target) recordDeletedMemory(target);
+                return prev.filter((_, i) => i !== idx);
+              })
             }
-            onClearAll={() => setMemories([])}
+            onClearAll={() => {
+              setMemories((prev) => {
+                for (const m of prev) recordDeletedMemory(m);
+                return [];
+              });
+            }}
           />
         )}
 
@@ -876,6 +1268,69 @@ export function App() {
           />
         )}
 
+        {voiceModeOpen && activeConversation && (() => {
+          const lastAssistant = [...activeConversation.messages]
+            .reverse()
+            .find((m) => m.role === 'assistant' && !m.error);
+          const voiceSystemInstruction = buildSystemInstruction({
+            assistantName: settings.assistantName,
+            tone: settings.tone,
+            focusModeId: settings.focusModeId,
+            memories,
+            conversationInstructions: activeConversation.instructions,
+          });
+          return (
+            <VoiceModeOverlay
+              assistantName={settings.assistantName || 'Nova'}
+              voiceName={settings.voiceName ?? 'Zephyr'}
+              voiceEngine={settings.voiceEngine ?? 'auto'}
+              systemInstruction={voiceSystemInstruction}
+              isSending={isSending}
+              latestAssistantText={lastAssistant?.text ?? ''}
+              latestAssistantId={lastAssistant?.id ?? ''}
+              onSendVoiceMessage={(spoken) => {
+                void handleSendMessage(spoken);
+              }}
+              onLogLiveTurn={handleLogLiveTurn}
+              onChangeVoice={(voiceName) => updateSettings({ voiceName })}
+              onClose={() => setVoiceModeOpen(false)}
+            />
+          );
+        })()}
+
+        <CommandPalette
+          isOpen={commandPaletteOpen}
+          assistantName={settings.assistantName || 'Nova'}
+          thinkingMode={settings.thinkingMode ?? 'fast'}
+          preferLocalAi={Boolean(settings.preferLocalAi)}
+          conversations={conversations}
+          documents={documents}
+          memories={memories}
+          templates={allTemplates}
+          onClose={() => setCommandPaletteOpen(false)}
+          onSelectConversation={(id) => {
+            setActiveConvId(id);
+            setActiveView('chat');
+          }}
+          onNewConversation={handleNewConversation}
+          onOpenDocument={(docName) => {
+            setInitialReaderDoc(docName);
+            setActiveView('documents');
+          }}
+          onNavigate={(view) => setActiveView(view)}
+          onOpenVoiceMode={() => {
+            unlockAchievement('voice_first');
+            setVoiceModeOpen(true);
+          }}
+          onChangeThinkingMode={(thinkingMode) =>
+            updateSettings({ preferLocalAi: false, thinkingMode })
+          }
+          onToggleLocalAi={() =>
+            updateSettings({ preferLocalAi: !settings.preferLocalAi })
+          }
+          onStartTemplate={handleStartTemplate}
+        />
+
         {toast && (
           <div
             className="fixed bottom-20 right-5 z-50 px-4 py-2.5 rounded-xl shadow-lg text-sm font-medium text-white"
@@ -885,7 +1340,6 @@ export function App() {
           </div>
         )}
         <OfflineIndicator />
-        <MobileBottomNav activeView={activeView} onNavigate={setActiveView} />
       </main>
     </div>
   );

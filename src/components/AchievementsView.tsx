@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowLeft, Award, CheckCircle2, Lock, Menu, Star } from 'lucide-react';
+import { Award, CheckCircle2, Lock, Menu, Star } from 'lucide-react';
 import { ACHIEVEMENTS_CATALOG } from '../services/novaData';
 import type { ChatMessage, Conversation } from '../types';
 
@@ -11,13 +11,12 @@ interface AchievementsViewProps {
 
 export const AchievementsView: React.FC<AchievementsViewProps> = ({
   unlockedIds,
-  onBack,
   onOpenMobileMenu,
 }) => {
   const unlockedSet = new Set(unlockedIds);
 
   return (
-    <div className="flex-1 flex flex-col h-full min-w-0">
+    <div className="flex-1 flex flex-col min-h-0 min-w-0">
       <header
         className="h-14 px-3 sm:px-4 flex items-center gap-2 border-b shrink-0"
         style={{
@@ -28,18 +27,11 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
         <button
           type="button"
           onClick={onOpenMobileMenu}
+          title="Open menu"
           className="p-2 rounded-full lg:hidden cursor-pointer"
           style={{ color: 'var(--nova-text)' }}
         >
           <Menu className="w-5 h-5" />
-        </button>
-        <button
-          type="button"
-          onClick={onBack}
-          className="p-2 rounded-full cursor-pointer"
-          style={{ color: 'var(--nova-text)' }}
-        >
-          <ArrowLeft className="w-5 h-5" />
         </button>
         <h1 className="text-lg font-medium flex-1">Achievements</h1>
         <span className="text-xs font-medium" style={{ color: 'var(--nova-muted)' }}>
@@ -47,7 +39,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({
         </span>
       </header>
 
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
         <div className="max-w-2xl mx-auto grid grid-cols-1 sm:grid-cols-2 gap-3">
           {ACHIEVEMENTS_CATALOG.map((ach) => {
             const isUnlocked = unlockedSet.has(ach.id);
@@ -97,7 +89,6 @@ interface StarredViewProps {
 
 export const StarredView: React.FC<StarredViewProps> = ({
   conversations,
-  onBack,
   onOpenMobileMenu,
   onOpenConversation,
   onUnstar,
@@ -111,7 +102,7 @@ export const StarredView: React.FC<StarredViewProps> = ({
   starredItems.sort((a, b) => b.msg.createdAt - a.msg.createdAt);
 
   return (
-    <div className="flex-1 flex flex-col h-full min-w-0">
+    <div className="flex-1 flex flex-col min-h-0 min-w-0">
       <header
         className="h-14 px-3 sm:px-4 flex items-center gap-2 border-b shrink-0"
         style={{
@@ -122,23 +113,16 @@ export const StarredView: React.FC<StarredViewProps> = ({
         <button
           type="button"
           onClick={onOpenMobileMenu}
+          title="Open menu"
           className="p-2 rounded-full lg:hidden cursor-pointer"
           style={{ color: 'var(--nova-text)' }}
         >
           <Menu className="w-5 h-5" />
         </button>
-        <button
-          type="button"
-          onClick={onBack}
-          className="p-2 rounded-full cursor-pointer"
-          style={{ color: 'var(--nova-text)' }}
-        >
-          <ArrowLeft className="w-5 h-5" />
-        </button>
         <h1 className="text-lg font-medium">Starred messages</h1>
       </header>
 
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
         <div className="max-w-2xl mx-auto space-y-3">
           {starredItems.length === 0 ? (
             <div className="py-12 text-center text-sm" style={{ color: 'var(--nova-muted)' }}>

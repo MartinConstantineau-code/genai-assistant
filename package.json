@@ -11,13 +11,21 @@
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
+    "@mlc-ai/web-llm": "^0.2.89",
+    "@types/ws": "^8.18.2",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
+    "highlight.js": "^11.13.0",
+    "jspdf": "^4.2.1",
+    "jszip": "^3.10.2",
     "lucide-react": "^0.475.0",
+    "pdfjs-dist": "^6.5.438",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^9.0.3",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "unpdf": "^3.1.0",
+    "ws": "^8.23.4"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.9",

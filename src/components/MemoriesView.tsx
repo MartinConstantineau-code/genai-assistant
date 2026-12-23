@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Brain, Menu, Plus, Trash2, X } from 'lucide-react';
+import { Brain, Menu, Plus, Trash2, X } from 'lucide-react';
 
 interface MemoriesViewProps {
   assistantName: string;
@@ -14,7 +14,6 @@ interface MemoriesViewProps {
 export const MemoriesView: React.FC<MemoriesViewProps> = ({
   assistantName,
   memories,
-  onBack,
   onOpenMobileMenu,
   onAddMemory,
   onRemoveMemory,
@@ -31,7 +30,7 @@ export const MemoriesView: React.FC<MemoriesViewProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full min-w-0">
+    <div className="flex-1 flex flex-col min-h-0 min-w-0">
       <header
         className="h-14 px-3 sm:px-4 flex items-center gap-2 border-b shrink-0"
         style={{
@@ -42,19 +41,11 @@ export const MemoriesView: React.FC<MemoriesViewProps> = ({
         <button
           type="button"
           onClick={onOpenMobileMenu}
+          title="Open menu"
           className="p-2 rounded-full lg:hidden cursor-pointer"
           style={{ color: 'var(--nova-text)' }}
         >
           <Menu className="w-5 h-5" />
-        </button>
-        <button
-          type="button"
-          onClick={onBack}
-          title="Back to chat"
-          className="p-2 rounded-full cursor-pointer"
-          style={{ color: 'var(--nova-text)' }}
-        >
-          <ArrowLeft className="w-5 h-5" />
         </button>
         <h1 className="text-lg font-medium flex-1">{assistantName}&apos;s memory</h1>
         {memories.length > 0 && (
@@ -71,7 +62,7 @@ export const MemoriesView: React.FC<MemoriesViewProps> = ({
         )}
       </header>
 
-      <div className="flex-1 overflow-y-auto p-4 sm:p-6">
+      <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6">
         <div className="max-w-2xl mx-auto space-y-5">
           <p className="text-sm" style={{ color: 'var(--nova-muted)' }}>
             Facts {assistantName} remembers across conversations ({memories.length}/50). Tell{' '}

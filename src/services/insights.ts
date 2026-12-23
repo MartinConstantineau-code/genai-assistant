@@ -1,5 +1,11 @@
 import type { Conversation } from '../types';
 
+export interface DailyActivityPoint {
+  date: string;
+  label: string;
+  count: number;
+}
+
 export interface UsageInsights {
   messagesSent: number;
   replies: number;
@@ -9,6 +15,7 @@ export interface UsageInsights {
   topTools: Array<{ name: string; count: number }>;
   conversations: number;
   starred: number;
+  dailyActivity: DailyActivityPoint[];
 }
 
 export function computeInsights(conversations: Conversation[], totalMessages: number): UsageInsights {
@@ -16,12 +23,15 @@ export function computeInsights(conversations: Conversation[], totalMessages: nu
   let chars = 0;
   let starred = 0;
   const days = new Set<string>();
+  const dayCounts = new Map<string, number>();
   const tools = new Map<string, number>();
   let since: number | null = null;
 
   for (const conv of conversations) {
     for (const m of conv.messages) {
-      days.add(new Date(m.createdAt).toISOString().slice(0, 10));
+      const dayKey = new Date(m.createdAt).toISOString().slice(0, 10);
+      days.add(dayKey);
+      dayCounts.set(dayKey, (dayCounts.get(dayKey) ?? 0) + 1);
       if (!since || m.createdAt < since) since = m.createdAt;
       if (m.role === 'user') {
         chars += m.text.length;
@@ -34,6 +44,20 @@ export function computeInsights(conversations: Conversation[], totalMessages: nu
         }
       }
     }
+  }
+
+  const dailyActivity: DailyActivityPoint[] = [];
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  for (let offset = 13; offset >= 0; offset--) {
+    const d = new Date(today);
+    d.setDate(d.getDate() - offset);
+    const key = d.toISOString().slice(0, 10);
+    dailyActivity.push({
+      date: key,
+      label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+      count: dayCounts.get(key) ?? 0,
+    });
   }
 
   const topTools = Array.from(tools.entries())
@@ -50,5 +74,6 @@ export function computeInsights(conversations: Conversation[], totalMessages: nu
     topTools,
     conversations: conversations.length,
     starred,
+    dailyActivity,
   };
 }

@@ -31,6 +31,7 @@ export interface ChatRequestPayload {
   webSearch?: boolean;
   disabledTools?: string[];
   clientTimezone?: string;
+  thinkingMode?: 'fast' | 'deep';
 }
 
 /**
@@ -52,7 +53,9 @@ export async function streamChat(
       signal,
     });
   } catch (err) {
-    callbacks.onError(err instanceof Error ? err.message : 'Network error');
+    if ((err as Error)?.name !== 'AbortError') {
+      callbacks.onError(err instanceof Error ? err.message : 'Network error');
+    }
     return;
   }
 
@@ -78,7 +81,9 @@ export async function streamChat(
         webSources: data.webSources ?? [],
       });
     } catch (err) {
-      callbacks.onError(err instanceof Error ? err.message : 'Network error');
+      if ((err as Error)?.name !== 'AbortError') {
+        callbacks.onError(err instanceof Error ? err.message : 'Network error');
+      }
     }
     return;
   }

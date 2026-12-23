@@ -66,6 +66,7 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.1")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation(files("libs/litertlm.aar"))
     implementation("com.google.ai.edge.litert:litert:2.5.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

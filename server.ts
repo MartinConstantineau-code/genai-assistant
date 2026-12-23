@@ -1,15 +1,26 @@
 import 'dotenv/config';
 import express from 'express';
+import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, Modality } from '@google/genai';
+import { WebSocketServer, type WebSocket } from 'ws';
+import JSZip from 'jszip';
+import { extractText as extractPdfText } from 'unpdf';
 import {
   AGENT_TOOL_DEFS,
   buildBriefingContext,
   executeAgentTool,
+  geocode,
   makeAgentStoreIO,
+  makeId,
+  nextRunTime,
   startScheduler,
+  withUserLock,
+  type NovaNotification,
+  type Reminder,
+  type Routine,
 } from './server-agent.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,6 +29,13 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 const MOCK_AI = process.env.NOVA_MOCK_AI === '1';
+
+const ALLOWED_VOICES = new Set(['Kore', 'Puck', 'Charon', 'Fenrir', 'Zephyr']);
+
+function normalizeVoice(raw?: unknown): string {
+  const v = typeof raw === 'string' ? raw.trim() : '';
+  return ALLOWED_VOICES.has(v) ? v : 'Zephyr';
+}
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -30,6 +48,42 @@ function getAiClient(): GoogleGenAI {
     apiKey,
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
+}
+
+let cachedAudioAi: GoogleGenAI | null = null;
+function getAudioAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      'GEMINI_API_KEY is not configured. Please check Settings > Secrets.'
+    );
+  }
+  if (!cachedAudioAi) {
+    cachedAudioAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedAudioAi;
+}
+
+let cachedLiveAi: GoogleGenAI | null = null;
+function getLiveAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error(
+      'GEMINI_API_KEY is not configured. Please check Settings > Secrets.'
+    );
+  }
+  if (!cachedLiveAi) {
+    cachedLiveAi = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+  return cachedLiveAi;
 }
 
 // Safe arithmetic expression evaluator (no eval/Function)
@@ -134,6 +188,7 @@ interface ChatRequestBody {
   webSearch?: boolean;
   disabledTools?: string[];
   clientTimezone?: string;
+  thinkingMode?: 'fast' | 'deep';
 }
 
 interface ClientAction {
@@ -468,6 +523,10 @@ interface SyncState {
   achievements?: string[];
   customTemplates?: unknown[];
   totalMessages?: number;
+  deletedConversationIds?: string[];
+  deletedDocumentNames?: string[];
+  deletedMemories?: string[];
+  [key: string]: unknown;
 }
 
 function safeUserId(req: express.Request): string {
@@ -517,9 +576,26 @@ function mergeById<T extends Mergeable>(server: T[], client: T[]): T[] {
 }
 
 function mergeStates(server: SyncState, client: SyncState): SyncState {
+  const deletedConvs = new Set<string>([
+    ...(server.deletedConversationIds ?? []),
+    ...(client.deletedConversationIds ?? []),
+  ]);
+  const deletedDocs = new Set<string>([
+    ...(server.deletedDocumentNames ?? []),
+    ...(client.deletedDocumentNames ?? []),
+  ]);
+  const deletedMems = new Set<string>([
+    ...(server.deletedMemories ?? []).map((m) => m.toLowerCase()),
+    ...(client.deletedMemories ?? []).map((m) => m.toLowerCase()),
+  ]);
+
   const memSet = new Map<string, string>();
-  for (const m of server.memories ?? []) memSet.set(m.toLowerCase(), m);
-  for (const m of client.memories ?? []) memSet.set(m.toLowerCase(), m);
+  for (const m of server.memories ?? []) {
+    if (!deletedMems.has(m.toLowerCase())) memSet.set(m.toLowerCase(), m);
+  }
+  for (const m of client.memories ?? []) {
+    if (!deletedMems.has(m.toLowerCase())) memSet.set(m.toLowerCase(), m);
+  }
 
   const moodMap = new Map<string, unknown>();
   for (const m of (server.moods ?? []) as Mergeable[]) if (m.id) moodMap.set(m.id, m);
@@ -527,10 +603,10 @@ function mergeStates(server: SyncState, client: SyncState): SyncState {
 
   const docMap = new Map<string, unknown>();
   for (const d of (server.documents ?? []) as Array<{ name?: string }>) {
-    if (d.name) docMap.set(d.name, d);
+    if (d.name && !deletedDocs.has(d.name)) docMap.set(d.name, d);
   }
   for (const d of (client.documents ?? []) as Array<{ name?: string; addedAt?: number }>) {
-    if (!d.name) continue;
+    if (!d.name || deletedDocs.has(d.name)) continue;
     const existing = docMap.get(d.name) as { addedAt?: number } | undefined;
     if (!existing || (d.addedAt ?? 0) >= (existing.addedAt ?? 0)) docMap.set(d.name, d);
   }
@@ -539,11 +615,14 @@ function mergeStates(server: SyncState, client: SyncState): SyncState {
   for (const t of (server.customTemplates ?? []) as Mergeable[]) if (t.id) tplMap.set(t.id, t);
   for (const t of (client.customTemplates ?? []) as Mergeable[]) if (t.id) tplMap.set(t.id, t);
 
+  const mergedConvs = mergeById(
+    (server.conversations ?? []) as Mergeable[],
+    (client.conversations ?? []) as Mergeable[]
+  ).filter((c) => !c.id || !deletedConvs.has(c.id));
+
   return {
-    conversations: mergeById(
-      (server.conversations ?? []) as Mergeable[],
-      (client.conversations ?? []) as Mergeable[]
-    ) as unknown[],
+    ...server,
+    conversations: mergedConvs as unknown[],
     memories: Array.from(memSet.values()).slice(0, 50),
     moods: Array.from(moodMap.values()),
     documents: Array.from(docMap.values()),
@@ -551,6 +630,9 @@ function mergeStates(server: SyncState, client: SyncState): SyncState {
     achievements: Array.from(new Set([...(server.achievements ?? []), ...(client.achievements ?? [])])),
     customTemplates: Array.from(tplMap.values()),
     totalMessages: Math.max(server.totalMessages ?? 0, client.totalMessages ?? 0),
+    deletedConversationIds: Array.from(deletedConvs).slice(-500),
+    deletedDocumentNames: Array.from(deletedDocs).slice(-500),
+    deletedMemories: Array.from(deletedMems).slice(-500),
   };
 }
 
@@ -600,13 +682,16 @@ async function createServer() {
     res.json(state);
   });
 
-  app.post('/api/sync/push', (req, res) => {
+  app.post('/api/sync/push', async (req, res) => {
     try {
       const userId = safeUserId(req);
       const clientState = (req.body ?? {}) as SyncState;
-      const serverState = readStore(userId) ?? {};
-      const merged = mergeStates(serverState, clientState);
-      writeStore(userId, merged);
+      const merged = await withUserLock(userId, () => {
+        const serverState = readStore(userId) ?? {};
+        const next = mergeStates(serverState, clientState);
+        writeStore(userId, next);
+        return next;
+      });
       res.json({ ok: true, state: merged });
     } catch (err) {
       console.error('Sync push error:', err);
@@ -616,16 +701,19 @@ async function createServer() {
 
   // ---- Notifications ------------------------------------------------------
 
-  app.get('/api/notifications', (req, res) => {
+  app.get('/api/notifications', async (req, res) => {
     const userId = safeUserId(req);
-    const state = agentStore.read(userId);
-    const all = state.notifications ?? [];
-    const pending = all.filter((n) => !n.delivered);
-    if (pending.length > 0) {
-      for (const n of all) n.delivered = true;
-      state.notifications = all;
-      agentStore.write(userId, state);
-    }
+    const pending = await withUserLock(userId, () => {
+      const state = agentStore.read(userId);
+      const all = state.notifications ?? [];
+      const undelivered = all.filter((n) => !n.delivered);
+      if (undelivered.length > 0) {
+        for (const n of all) n.delivered = true;
+        state.notifications = all;
+        agentStore.write(userId, state);
+      }
+      return undelivered;
+    });
     res.json({ notifications: pending });
   });
 
@@ -633,6 +721,490 @@ async function createServer() {
     const userId = safeUserId(req);
     const state = agentStore.read(userId);
     res.json({ notifications: (state.notifications ?? []).slice(-50).reverse() });
+  });
+
+  // ---- Agent Automation: Reminders, Routines, Overview, Morning Briefing ---
+
+  app.get('/api/agent/overview', (req, res) => {
+    const userId = safeUserId(req);
+    const state = agentStore.read(userId);
+    const reminders = [...(state.reminders ?? [])].sort((a, b) => a.dueAt - b.dueAt);
+    const routines = [...(state.routines ?? [])].sort((a, b) => a.createdAt - b.createdAt);
+    const notifications = [...(state.notifications ?? [])].slice(-50).reverse();
+    res.json({
+      reminders,
+      routines,
+      notifications,
+      locationName: state.locationName ?? null,
+    });
+  });
+
+  app.post('/api/agent/location', async (req, res) => {
+    const userId = safeUserId(req);
+    const place = String(req.body?.location ?? '').trim();
+    if (!place) {
+      res.status(400).json({ error: 'Please enter a city or place name.' });
+      return;
+    }
+    const geo = await geocode(place);
+    if (!geo) {
+      res.status(404).json({ error: `Could not find location "${place}".` });
+      return;
+    }
+    const locationName = geo.name + (geo.country ? `, ${geo.country}` : '');
+    await withUserLock(userId, () => {
+      const state = agentStore.read(userId);
+      state.latitude = geo.latitude;
+      state.longitude = geo.longitude;
+      state.locationName = locationName;
+      agentStore.write(userId, state);
+    });
+    res.json({ locationName, latitude: geo.latitude, longitude: geo.longitude });
+  });
+
+  app.post('/api/reminders', async (req, res) => {
+    const userId = safeUserId(req);
+    const text = String(req.body?.text ?? '').trim();
+    const rawDue = req.body?.dueAt;
+    const dueAt =
+      typeof rawDue === 'number' && Number.isFinite(rawDue)
+        ? rawDue
+        : Date.parse(String(rawDue ?? ''));
+    if (!text || Number.isNaN(dueAt)) {
+      res.status(400).json({ error: 'Reminder text and valid dueAt are required.' });
+      return;
+    }
+    const reminder = await withUserLock(userId, () => {
+      const state = agentStore.read(userId);
+      const item: Reminder = {
+        id: makeId('rem'),
+        text: text.slice(0, 280),
+        dueAt,
+        createdAt: Date.now(),
+        done: false,
+        fired: false,
+      };
+      state.reminders = [...(state.reminders ?? []), item];
+      agentStore.write(userId, state);
+      return item;
+    });
+    res.status(201).json({ reminder });
+  });
+
+  app.patch('/api/reminders/:id', async (req, res) => {
+    const userId = safeUserId(req);
+    const id = String(req.params.id ?? '');
+    const target = await withUserLock(userId, () => {
+      const state = agentStore.read(userId);
+      const reminders = state.reminders ?? [];
+      const found = reminders.find((r) => r.id === id);
+      if (!found) return null;
+      if (typeof req.body?.done === 'boolean') found.done = req.body.done;
+      if (typeof req.body?.text === 'string' && req.body.text.trim()) {
+        found.text = req.body.text.trim().slice(0, 280);
+      }
+      if (typeof req.body?.dueAt === 'number' && Number.isFinite(req.body.dueAt)) {
+        found.dueAt = req.body.dueAt;
+        if (found.dueAt > Date.now()) found.fired = false;
+      }
+      state.reminders = reminders;
+      agentStore.write(userId, state);
+      return found;
+    });
+    if (!target) {
+      res.status(404).json({ error: 'Reminder not found.' });
+      return;
+    }
+    res.json({ reminder: target });
+  });
+
+  app.delete('/api/reminders/:id', async (req, res) => {
+    const userId = safeUserId(req);
+    const id = String(req.params.id ?? '');
+    const deleted = await withUserLock(userId, () => {
+      const state = agentStore.read(userId);
+      const before = state.reminders ?? [];
+      state.reminders = before.filter((r) => r.id !== id);
+      agentStore.write(userId, state);
+      return before.length - state.reminders.length;
+    });
+    res.json({ ok: true, deleted });
+  });
+
+  app.post('/api/routines', async (req, res) => {
+    const userId = safeUserId(req);
+    const prompt = String(req.body?.prompt ?? '').trim();
+    const rawTime = String(req.body?.timeHHMM ?? req.body?.time ?? '08:00').trim();
+    const timeHHMM = /^\d{1,2}:\d{2}$/.test(rawTime) ? rawTime.padStart(5, '0') : '08:00';
+    const repeatRaw = String(req.body?.repeat ?? 'daily').trim();
+    const repeat = (['once', 'daily', 'weekdays', 'weekly'].includes(repeatRaw)
+      ? repeatRaw
+      : 'daily') as Routine['repeat'];
+    if (!prompt) {
+      res.status(400).json({ error: 'Routine prompt is required.' });
+      return;
+    }
+    const routine = await withUserLock(userId, () => {
+      const state = agentStore.read(userId);
+      const item: Routine = {
+        id: makeId('rtn'),
+        prompt: prompt.slice(0, 500),
+        timeHHMM,
+        repeat,
+        nextRunAt: nextRunTime(timeHHMM, repeat, Date.now()),
+        createdAt: Date.now(),
+        enabled: true,
+      };
+      state.routines = [...(state.routines ?? []), item];
+      agentStore.write(userId, state);
+      return item;
+    });
+    res.status(201).json({ routine });
+  });
+
+  app.patch('/api/routines/:id', async (req, res) => {
+    const userId = safeUserId(req);
+    const id = String(req.params.id ?? '');
+    const target = await withUserLock(userId, () => {
+      const state = agentStore.read(userId);
+      const routines = state.routines ?? [];
+      const found = routines.find((r) => r.id === id);
+      if (!found) return null;
+      if (typeof req.body?.enabled === 'boolean') {
+        found.enabled = req.body.enabled;
+        if (found.enabled && found.nextRunAt <= Date.now()) {
+          found.nextRunAt = nextRunTime(found.timeHHMM, found.repeat, Date.now());
+        }
+      }
+      if (typeof req.body?.prompt === 'string' && req.body.prompt.trim()) {
+        found.prompt = req.body.prompt.trim().slice(0, 500);
+      }
+      if (typeof req.body?.timeHHMM === 'string' && /^\d{1,2}:\d{2}$/.test(req.body.timeHHMM)) {
+        found.timeHHMM = req.body.timeHHMM.padStart(5, '0');
+        found.nextRunAt = nextRunTime(found.timeHHMM, found.repeat, Date.now());
+      }
+      if (
+        typeof req.body?.repeat === 'string' &&
+        ['once', 'daily', 'weekdays', 'weekly'].includes(req.body.repeat)
+      ) {
+        found.repeat = req.body.repeat as Routine['repeat'];
+        found.nextRunAt = nextRunTime(found.timeHHMM, found.repeat, Date.now());
+      }
+      state.routines = routines;
+      agentStore.write(userId, state);
+      return found;
+    });
+    if (!target) {
+      res.status(404).json({ error: 'Routine not found.' });
+      return;
+    }
+    res.json({ routine: target });
+  });
+
+  app.delete('/api/routines/:id', async (req, res) => {
+    const userId = safeUserId(req);
+    const id = String(req.params.id ?? '');
+    const deleted = await withUserLock(userId, () => {
+      const state = agentStore.read(userId);
+      const before = state.routines ?? [];
+      state.routines = before.filter((r) => r.id !== id);
+      agentStore.write(userId, state);
+      return before.length - state.routines.length;
+    });
+    res.json({ ok: true, deleted });
+  });
+
+  app.post('/api/briefing/run', async (req, res) => {
+    try {
+      const userId = safeUserId(req);
+      const context = await buildBriefingContext(userId, agentStore);
+      const nowLabel = new Date().toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+      });
+
+      let briefingText: string;
+      if (MOCK_AI || !process.env.GEMINI_API_KEY) {
+        briefingText = `Good morning — here is your briefing for ${nowLabel}:\n\n${context || 'No reminders due today. Enjoy a clear schedule!'}`;
+      } else {
+        const ai = getAiClient();
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const interaction: any = await ai.interactions.create({
+          model: 'gemini-helium',
+          input: [
+            {
+              type: 'user_input',
+              content: [
+                {
+                  type: 'text',
+                  text: `Date: ${nowLabel}\n\nPersonal context:\n${context}\n\nWrite a crisp, friendly Morning Briefing (under 150 words) covering weather, today's reminders, and one quick motivating focus suggestion for the day.`,
+                },
+              ],
+            },
+          ] as never,
+          system_instruction:
+            'You are Nova, a warm and concise personal assistant delivering a structured morning briefing.',
+          store: false,
+        });
+        briefingText =
+          typeof interaction.output_text === 'string' && interaction.output_text.trim()
+            ? interaction.output_text.trim()
+            : `Good morning (${nowLabel})!\n\n${context}`;
+      }
+
+      const notification = await withUserLock(userId, () => {
+        const state = agentStore.read(userId);
+        const item: NovaNotification = {
+          id: makeId('ntf'),
+          kind: 'briefing',
+          title: `Morning Briefing — ${nowLabel}`,
+          body: briefingText.slice(0, 2500),
+          at: Date.now(),
+          delivered: true,
+        };
+        state.notifications = [...(state.notifications ?? []), item].slice(-100);
+        state.briefingCache = {
+          day: new Date().toISOString().slice(0, 10),
+          text: briefingText,
+        };
+        agentStore.write(userId, state);
+        return item;
+      });
+      res.json({ text: briefingText, context, notification });
+    } catch (err) {
+      console.error('Morning briefing error:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to generate morning briefing.',
+      });
+    }
+  });
+
+  // ---- Document Extraction (PDF, DOCX, EPUB) ------------------------------
+
+  app.post('/api/documents/extract', async (req, res) => {
+    try {
+      const filename = String(req.body?.filename ?? 'document').trim();
+      const dataBase64 = String(req.body?.dataBase64 ?? '').trim();
+      if (!dataBase64) {
+        res.status(400).json({ error: 'Missing file content.' });
+        return;
+      }
+
+      const cleanB64 = dataBase64.includes(',') ? dataBase64.split(',').pop() ?? '' : dataBase64;
+      const buf = Buffer.from(cleanB64, 'base64');
+      const ext = filename.toLowerCase().split('.').pop() ?? '';
+      let extracted = '';
+
+      if (ext === 'pdf') {
+        const result = await extractPdfText(new Uint8Array(buf), { mergePages: true });
+        extracted = Array.isArray(result.text) ? result.text.join('\n\n') : String(result.text ?? '');
+      } else if (ext === 'docx') {
+        const zip = await JSZip.loadAsync(buf);
+        const docXml = await zip.file('word/document.xml')?.async('string');
+        if (!docXml) {
+          res.status(400).json({ error: 'Invalid DOCX file (missing word/document.xml).' });
+          return;
+        }
+        extracted = docXml
+          .replace(/<w:p[^>]*>/g, '\n')
+          .replace(/<w:tab\/>/g, ' ')
+          .replace(/<[^>]+>/g, '')
+          .replace(/&amp;/g, '&')
+          .replace(/&lt;/g, '<')
+          .replace(/&gt;/g, '>')
+          .replace(/&quot;/g, '"')
+          .replace(/&apos;/g, "'")
+          .replace(/\n{3,}/g, '\n\n')
+          .trim();
+      } else if (ext === 'epub') {
+        const zip = await JSZip.loadAsync(buf);
+        const chapterFiles = Object.keys(zip.files)
+          .filter((f) => /\.(xhtml|html|htm)$/i.test(f) && !zip.files[f].dir)
+          .sort();
+        const parts: string[] = [];
+        for (const fileKey of chapterFiles.slice(0, 80)) {
+          const html = await zip.file(fileKey)?.async('string');
+          if (!html) continue;
+          const plain = html
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ')
+            .replace(/&nbsp;/g, ' ')
+            .replace(/&amp;/g, '&')
+            .replace(/&lt;/g, '<')
+            .replace(/&gt;/g, '>')
+            .replace(/&quot;/g, '"')
+            .replace(/&#39;|&apos;/g, "'")
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (plain) parts.push(plain);
+        }
+        extracted = parts.join('\n\n');
+      } else {
+        extracted = buf.toString('utf8');
+      }
+
+      const trimmed = extracted.trim();
+      if (!trimmed) {
+        res.status(422).json({ error: 'No readable text could be extracted from this file.' });
+        return;
+      }
+
+      res.json({
+        filename,
+        text: trimmed.slice(0, 500_000),
+        charCount: trimmed.length,
+      });
+    } catch (err) {
+      console.error('Document extraction error:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to extract document text.',
+      });
+    }
+  });
+
+  // ---- Semantic Embeddings (Hybrid RAG) -----------------------------------
+
+  app.post('/api/embeddings', async (req, res) => {
+    try {
+      const texts = Array.isArray(req.body?.texts)
+        ? (req.body.texts as unknown[])
+            .map((t) => String(t ?? '').trim().slice(0, 2000))
+            .filter(Boolean)
+            .slice(0, 32)
+        : [];
+      if (texts.length === 0) {
+        res.status(400).json({ error: 'texts array is required.' });
+        return;
+      }
+      if (MOCK_AI || !process.env.GEMINI_API_KEY) {
+        res.json({ embeddings: null });
+        return;
+      }
+
+      const ai = getAiClient();
+      const response = await ai.models.embedContent({
+        model: 'gemini-embedding-2',
+        contents: texts,
+      });
+      const embeddings = (response.embeddings ?? []).map((e) => e.values ?? []);
+      res.json({ embeddings: embeddings.length === texts.length ? embeddings : null });
+    } catch (err) {
+      console.error('Embeddings error (falling back to TF-IDF):', err);
+      res.json({ embeddings: null });
+    }
+  });
+
+  // ---- Neural TTS (Gemini 3.8 Flash-Lite TTS) -----------------------------
+
+  app.post('/api/tts', async (req, res) => {
+    try {
+      const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (!rawText) {
+        res.status(400).json({ error: 'Text is required.' });
+        return;
+      }
+      if (MOCK_AI || !process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: 'Cloud TTS unavailable; use local device speech.' });
+        return;
+      }
+      const text = rawText.slice(0, 2000);
+      const voice = normalizeVoice(req.body?.voice);
+      const audioAi = getAudioAiClient();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const interaction: any = await audioAi.interactions.create({
+        model: 'gemini-3.8-flash-lite-tts',
+        input: [{ type: 'text', text }] as never,
+        response_format: { type: 'audio' } as never,
+        generation_config: {
+          speech_config: [{ language: 'en-US', voice }],
+        } as never,
+        store: false,
+      });
+
+      const audioBase64 =
+        interaction?.output_audio?.data ??
+        interaction?.outputs?.find((o: Record<string, unknown>) => o.type === 'audio')?.data;
+      if (typeof audioBase64 !== 'string' || !audioBase64) {
+        res.status(502).json({ error: 'TTS did not return audio data.' });
+        return;
+      }
+      res.json({
+        audioBase64,
+        mimeType: 'audio/wav',
+        voice,
+      });
+    } catch (err) {
+      console.error('TTS API error:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'TTS generation failed.',
+      });
+    }
+  });
+
+  // ---- Audio Transcription (Gemini 3.5 Transcribe) ------------------------
+
+  const ALLOWED_AUDIO_MIMES = new Set([
+    'audio/webm',
+    'audio/mp4',
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/wav',
+    'audio/ogg',
+    'audio/aac',
+    'audio/x-m4a',
+    'audio/m4a',
+    'audio/3gpp',
+    'audio/flac',
+  ]);
+
+  app.post('/api/transcribe', async (req, res) => {
+    try {
+      const rawB64 = typeof req.body?.audioBase64 === 'string' ? req.body.audioBase64.trim() : '';
+      const rawMime = typeof req.body?.mimeType === 'string' ? req.body.mimeType.trim() : 'audio/webm';
+      if (!rawB64) {
+        res.status(400).json({ error: 'audioBase64 is required.' });
+        return;
+      }
+      const cleanB64 = rawB64.includes(',') ? rawB64.split(',').pop() ?? '' : rawB64;
+      if (cleanB64.length > 16_000_000) {
+        res.status(413).json({ error: 'Audio clip is too large (max ~12MB).' });
+        return;
+      }
+      if (MOCK_AI || !process.env.GEMINI_API_KEY) {
+        res.status(503).json({ error: 'Cloud transcription unavailable.' });
+        return;
+      }
+      const baseMime = rawMime.split(';')[0].trim().toLowerCase();
+      const normalizedMime = ALLOWED_AUDIO_MIMES.has(baseMime)
+        ? baseMime === 'audio/m4a' || baseMime === 'audio/x-m4a'
+          ? 'audio/mp4'
+          : baseMime
+        : 'audio/webm';
+
+      const audioAi = getAudioAiClient();
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const interaction: any = await audioAi.interactions.create({
+        model: 'gemini-3.5-transcribe',
+        input: [
+          { type: 'audio', data: cleanB64, mime_type: normalizedMime },
+          {
+            type: 'text',
+            text: 'Transcribe this audio accurately. Return only the spoken words with natural punctuation, no extra commentary.',
+          },
+        ] as never,
+        store: false,
+      });
+
+      const text = typeof interaction?.output_text === 'string' ? interaction.output_text.trim() : '';
+      res.json({ text });
+    } catch (err) {
+      console.error('Transcription API error:', err);
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Audio transcription failed.',
+      });
+    }
   });
 
   // ---- Chat (non-streaming, kept for compatibility) -----------------------
@@ -664,6 +1236,9 @@ async function createServer() {
       const actions: ClientAction[] = [];
       const toolsUsed: string[] = [];
 
+      const thinkingLevel = body.thinkingMode === 'deep' ? 'high' : 'low';
+      const generationConfig = { thinking_level: thinkingLevel };
+
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let interaction: any = await ai.interactions.create({
         model,
@@ -672,6 +1247,8 @@ async function createServer() {
         system_instruction: systemInstruction,
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         tools: tools as any,
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        generation_config: generationConfig as any,
         store: false,
       });
 
@@ -704,6 +1281,8 @@ async function createServer() {
           system_instruction: systemInstruction,
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           tools: tools as any,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          generation_config: generationConfig as any,
           store: false,
         });
       }
@@ -790,6 +1369,9 @@ async function createServer() {
       let accumulatedSteps = [...inputSteps];
       let finalSteps: Array<Record<string, unknown>> = [];
 
+      const thinkingLevel = body.thinkingMode === 'deep' ? 'high' : 'low';
+      const generationConfig = { thinking_level: thinkingLevel };
+
       for (let round = 0; round < 4; round++) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const stream: any = await ai.interactions.create({
@@ -799,6 +1381,8 @@ async function createServer() {
           system_instruction: systemInstruction,
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           tools: tools as any,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          generation_config: generationConfig as any,
           store: false,
           stream: true,
         });
@@ -863,6 +1447,54 @@ async function createServer() {
   });
 
   if (!isProd) {
+    // HMR is disabled in this environment; serve a WebSocket-free /@vite/client
+    // shim before Vite middlewares so dev CSS injection works without opening
+    // a doomed WebSocket connection.
+    app.get('/@vite/client', (_req, res) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+      res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    style.remove();
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  const noop = () => {};
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    invalidate: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+export function injectQuery(url) {
+  return url;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
@@ -901,7 +1533,173 @@ async function createServer() {
     }
   });
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+  const liveWss = new WebSocketServer({ noServer: true });
+
+  httpServer.on('upgrade', (request, socket, head) => {
+    const pathname = new URL(request.url ?? '/', 'http://localhost').pathname;
+    if (pathname === '/ws/live') {
+      liveWss.handleUpgrade(request, socket, head, (ws) => {
+        liveWss.emit('connection', ws, request);
+      });
+    } else {
+      socket.destroy();
+    }
+  });
+
+  liveWss.on('connection', (ws: WebSocket) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    let liveSession: any = null;
+    let closed = false;
+
+    const sendJson = (payload: Record<string, unknown>) => {
+      if (ws.readyState === ws.OPEN) {
+        ws.send(JSON.stringify(payload));
+      }
+    };
+
+    const closeLiveSession = () => {
+      if (liveSession) {
+        try {
+          liveSession.close();
+        } catch {
+          // ignore teardown errors
+        }
+        liveSession = null;
+      }
+    };
+
+    ws.on('message', async (raw) => {
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(String(raw)) as Record<string, unknown>;
+      } catch {
+        return;
+      }
+
+      if (msg.type === 'setup') {
+        if (MOCK_AI || !process.env.GEMINI_API_KEY) {
+          sendJson({
+            type: 'error',
+            error: 'Gemini Live requires an active cloud connection and API key.',
+          });
+          return;
+        }
+        closeLiveSession();
+        const voiceName = normalizeVoice(msg.voice);
+        const systemInstruction =
+          typeof msg.systemInstruction === 'string' && msg.systemInstruction.trim()
+            ? msg.systemInstruction.trim().slice(0, 4000)
+            : 'You are Nova, a warm, concise, natural-sounding personal voice assistant. Keep spoken responses brief and conversational.';
+        try {
+          const liveAi = getLiveAiClient();
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          liveSession = await (liveAi.live as any).connect({
+            model: 'gemini-4-live',
+            config: {
+              responseModalities: [Modality.AUDIO],
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName },
+                },
+              },
+              systemInstruction,
+            },
+            callbacks: {
+              onopen: () => {
+                if (!closed) sendJson({ type: 'ready', voice: voiceName });
+              },
+              // eslint-disable-next-line @typescript-eslint/no-explicit-any
+              onmessage: (serverMsg: any) => {
+                if (closed) return;
+                const sc = serverMsg?.serverContent;
+                if (!sc) return;
+                if (sc.interrupted) {
+                  sendJson({ type: 'interrupted' });
+                }
+                if (sc.inputTranscription?.text) {
+                  sendJson({ type: 'inputTranscript', text: String(sc.inputTranscription.text) });
+                }
+                if (sc.outputTranscription?.text) {
+                  sendJson({ type: 'outputTranscript', text: String(sc.outputTranscription.text) });
+                }
+                const parts = sc.modelTurn?.parts;
+                if (Array.isArray(parts)) {
+                  for (const part of parts) {
+                    if (part?.inlineData?.data) {
+                      sendJson({
+                        type: 'audio',
+                        data: String(part.inlineData.data),
+                        mimeType: String(part.inlineData.mimeType ?? 'audio/pcm;rate=24000'),
+                      });
+                    }
+                  }
+                }
+                if (sc.turnComplete) {
+                  sendJson({ type: 'turnComplete' });
+                }
+              },
+              onerror: (err: unknown) => {
+                const detail = err instanceof Error ? err.message : 'Live session error';
+                sendJson({ type: 'error', error: detail });
+              },
+              onclose: () => {
+                liveSession = null;
+                if (!closed) sendJson({ type: 'closed' });
+              },
+            },
+          });
+        } catch (err) {
+          console.error('Gemini Live connect error:', err);
+          sendJson({
+            type: 'error',
+            error: err instanceof Error ? err.message : 'Could not connect to Gemini Live.',
+          });
+        }
+        return;
+      }
+
+      if (!liveSession) return;
+
+      if (msg.type === 'audio' && typeof msg.data === 'string' && msg.data.length > 0) {
+        try {
+          liveSession.sendRealtimeInput({
+            audio: {
+              data: msg.data,
+              mimeType: 'audio/pcm;rate=16000',
+            },
+          });
+        } catch {
+          // ignore if session closing
+        }
+      } else if (msg.type === 'text' && typeof msg.text === 'string' && msg.text.trim()) {
+        try {
+          liveSession.sendClientContent({
+            turns: [{ role: 'user', parts: [{ text: msg.text.trim().slice(0, 2000) }] }],
+            turnComplete: true,
+          });
+        } catch {
+          // ignore
+        }
+      } else if (msg.type === 'stop') {
+        closeLiveSession();
+      }
+    });
+
+    ws.on('close', () => {
+      closed = true;
+      closeLiveSession();
+    });
+
+    ws.on('error', () => {
+      closed = true;
+      closeLiveSession();
+    });
+  });
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Nova server listening on http://0.0.0.0:${PORT}`);
   });
 }
