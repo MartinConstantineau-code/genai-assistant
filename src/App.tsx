@@ -7,7 +7,6 @@ import type {
   IndexedDocument,
   MoodEntry,
   NovaSettings,
-  WebSource,
 } from './types';
 import {
   BUILTIN_TEMPLATES,
@@ -43,6 +42,8 @@ import {
   saveSettings,
   saveTotalMessages,
 } from './services/storage';
+import { streamChat } from './services/api';
+import { getUserId, mergeServerIntoLocal, pullSyncState, pushSyncState } from './services/sync';
 import { OnboardingScreen } from './components/OnboardingScreen';
 import { Sidebar } from './components/Sidebar';
 import { ChatView } from './components/ChatView';
@@ -123,6 +124,63 @@ export function App() {
   useEffect(() => saveAchievements(achievements), [achievements]);
   useEffect(() => saveCustomTemplates(customTemplates), [customTemplates]);
   useEffect(() => saveTotalMessages(totalMessages), [totalMessages]);
+
+  // Cloud sync: pull once on startup, then debounce-push local changes.
+  const syncReadyRef = React.useRef(false);
+  const firstSyncDone = React.useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const server = await pullSyncState();
+      if (cancelled || !server) {
+        syncReadyRef.current = true;
+        return;
+      }
+      const local = {
+        conversations: loadConversations(),
+        memories: loadMemories(),
+        moods: loadMoods(),
+        documents: loadDocuments(),
+        journalDays: loadJournalDays(),
+        achievements: loadAchievements(),
+        customTemplates: loadCustomTemplates(),
+        totalMessages: loadTotalMessages(),
+      };
+      const merged = mergeServerIntoLocal(local, server);
+      setConversations(merged.conversations.length > 0 ? merged.conversations : [createEmptyConversation()]);
+      setMemories(merged.memories);
+      setMoods(merged.moods);
+      setDocuments(merged.documents);
+      setJournalDays(merged.journalDays);
+      setAchievements(merged.achievements);
+      setCustomTemplates(merged.customTemplates);
+      setTotalMessages(merged.totalMessages);
+      syncReadyRef.current = true;
+      firstSyncDone.current = true;
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (!syncReadyRef.current) return;
+    const handle = window.setTimeout(() => {
+      void pushSyncState({
+        conversations,
+        memories,
+        moods,
+        documents,
+        journalDays,
+        achievements,
+        customTemplates,
+        totalMessages,
+      });
+    }, 2500);
+    return () => window.clearTimeout(handle);
+  }, [conversations, memories, moods, documents, journalDays, achievements, customTemplates, totalMessages]);
 
   // Apply theme and accessibility text scaling
   useEffect(() => {
@@ -364,99 +422,110 @@ export function App() {
       });
 
       setIsSending(true);
-      try {
-        const response = await fetch('/api/chat', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: text,
-            imageDataUrl,
-            history: activeConversation.messages.map((m) => ({
-              role: m.role,
-              text: m.text,
-              imageDataUrl: m.imageDataUrl,
-            })),
-            systemInstruction,
-            ragContext,
-            webSearch: settings.webSearch,
-            disabledTools: activeFocusMode.disabledTools,
-            clientTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-          }),
-        });
 
-        const data = (await response.json()) as {
-          text?: string;
-          error?: string;
-          actions?: Array<{
-            type: 'remember' | 'forget' | 'log_mood';
-            fact?: string;
-            query?: string;
-            mood?: number;
-            note?: string;
-          }>;
-          toolsUsed?: string[];
-          webSources?: WebSource[];
-        };
+      // Shell assistant message that streaming tokens append into.
+      const assistantMsgId = makeId('msg');
+      let streamedText = '';
+      let streamFinished = false;
+      let streamErrored = false;
 
-        if (!response.ok) {
-          throw new Error(data.error || `Request failed (${response.status})`);
-        }
-
-        // Apply Nova tool actions returned from the server
-        for (const action of data.actions ?? []) {
-          if (action.type === 'remember' && action.fact) {
-            handleAddMemory(action.fact);
-            showToast(`Remembered: "${action.fact}"`);
-          } else if (action.type === 'forget' && action.query) {
-            handleForgetMemoryQuery(action.query);
-            showToast(`Forgot memories matching "${action.query}"`);
-          } else if (action.type === 'log_mood' && typeof action.mood === 'number') {
-            handleLogMood(action.mood, action.note ?? '');
-          }
-        }
-
-        const assistantText = data.text ?? 'Done.';
-        const assistantMsg: ChatMessage = {
-          id: makeId('msg'),
-          role: 'assistant',
-          text: assistantText,
-          createdAt: Date.now(),
-          sources: docSources.length > 0 ? docSources : undefined,
-          webSources: data.webSources && data.webSources.length > 0 ? data.webSources : undefined,
-          toolsUsed: data.toolsUsed && data.toolsUsed.length > 0 ? data.toolsUsed : undefined,
-        };
-
+      const appendAssistantShell = () => {
         setConversations((prev) =>
           prev.map((c) =>
             c.id === convId
-              ? { ...c, updatedAt: Date.now(), messages: [...c.messages, assistantMsg] }
+              ? {
+                  ...c,
+                  updatedAt: Date.now(),
+                  messages: [
+                    ...c.messages,
+                    {
+                      id: assistantMsgId,
+                      role: 'assistant' as const,
+                      text: '',
+                      createdAt: Date.now(),
+                      sources: docSources.length > 0 ? docSources : undefined,
+                    },
+                  ],
+                }
               : c
           )
         );
+      };
 
-        if (settings.speakReplies) {
-          speakText(assistantText);
-        }
-      } catch (err) {
-        const errorText =
-          err instanceof Error ? err.message : 'Something went wrong reaching Nova.';
-        const errorMsg: ChatMessage = {
-          id: makeId('msg'),
-          role: 'assistant',
-          text: errorText,
-          createdAt: Date.now(),
-          error: true,
-        };
+      const patchAssistant = (patch: Partial<ChatMessage>) => {
         setConversations((prev) =>
           prev.map((c) =>
             c.id === convId
-              ? { ...c, updatedAt: Date.now(), messages: [...c.messages, errorMsg] }
+              ? {
+                  ...c,
+                  messages: c.messages.map((m) =>
+                    m.id === assistantMsgId ? { ...m, ...patch } : m
+                  ),
+                }
               : c
           )
         );
-      } finally {
-        setIsSending(false);
+      };
+
+      appendAssistantShell();
+
+      await streamChat(
+        {
+          message: text,
+          imageDataUrl,
+          history: activeConversation.messages.map((m) => ({
+            role: m.role,
+            text: m.text,
+            imageDataUrl: m.imageDataUrl,
+          })),
+          systemInstruction,
+          ragContext,
+          webSearch: settings.webSearch,
+          disabledTools: activeFocusMode.disabledTools,
+          clientTimezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        },
+        {
+          onToken: (token) => {
+            streamedText += token;
+            const snapshot = streamedText;
+            patchAssistant({ text: snapshot });
+          },
+          onDone: ({ actions, toolsUsed, webSources }) => {
+            streamFinished = true;
+            for (const action of actions ?? []) {
+              if (action.type === 'remember' && action.fact) {
+                handleAddMemory(action.fact);
+                showToast(`Remembered: "${action.fact}"`);
+              } else if (action.type === 'forget' && action.query) {
+                handleForgetMemoryQuery(action.query);
+                showToast(`Forgot memories matching "${action.query}"`);
+              } else if (action.type === 'log_mood' && typeof action.mood === 'number') {
+                handleLogMood(action.mood, action.note ?? '');
+              }
+            }
+            patchAssistant({
+              webSources: webSources.length > 0 ? webSources : undefined,
+              toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+            });
+            if (!streamedText.trim()) {
+              patchAssistant({ text: 'Done.' });
+              streamedText = 'Done.';
+            }
+            if (settings.speakReplies) {
+              speakText(streamedText);
+            }
+          },
+          onError: (error) => {
+            streamErrored = true;
+            patchAssistant({ text: error, error: true });
+          },
+        }
+      );
+
+      if (!streamFinished && !streamErrored && !streamedText) {
+        patchAssistant({ text: 'No response from Nova.', error: true });
       }
+      setIsSending(false);
     },
     [
       activeConversation,

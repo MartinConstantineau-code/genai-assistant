@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import path from 'node:path';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { GoogleGenAI } from '@google/genai';
 
@@ -9,6 +10,7 @@ const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
+const MOCK_AI = process.env.NOVA_MOCK_AI === '1';
 
 function getAiClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY;
@@ -80,7 +82,7 @@ function evaluateMathExpression(expr: string): string {
       }
       if (tokens![pos] === '+') {
         pos++;
-        return parseUnary();
+        return -parseUnary();
       }
       return parsePrimary();
     }
@@ -236,13 +238,299 @@ function buildNovaTools(disabledTools: string[], webSearch: boolean) {
   return tools;
 }
 
+/** Shared: build the stateless step-replay input from history + current message. */
+function buildInputSteps(body: ChatRequestBody): Array<Record<string, unknown>> {
+  const inputSteps: Array<Record<string, unknown>> = [];
+  const recentHistory = (body.history ?? []).slice(-16);
+
+  for (const msg of recentHistory) {
+    if (msg.role === 'user') {
+      const content: Array<Record<string, unknown>> = [];
+      if (msg.imageDataUrl) {
+        const parsed = parseDataUrl(msg.imageDataUrl);
+        if (parsed) {
+          content.push({
+            type: 'image',
+            mime_type: parsed.mime_type,
+            data: parsed.data,
+          });
+        }
+      }
+      if (msg.text) {
+        content.push({ type: 'text', text: msg.text });
+      }
+      if (content.length > 0) {
+        inputSteps.push({ type: 'user_input', content });
+      }
+    } else if (msg.role === 'assistant' && msg.text) {
+      inputSteps.push({
+        type: 'model_output',
+        content: [{ type: 'text', text: msg.text }],
+      });
+    }
+  }
+
+  const userMessage = (body.message ?? '').trim();
+  const currentContent: Array<Record<string, unknown>> = [];
+  if (body.imageDataUrl) {
+    const parsed = parseDataUrl(body.imageDataUrl);
+    if (parsed) {
+      currentContent.push({
+        type: 'image',
+        mime_type: parsed.mime_type,
+        data: parsed.data,
+      });
+    }
+  }
+
+  const finalUserText = body.ragContext
+    ? `${body.ragContext}\n\nUser question: ${userMessage || 'Describe this image.'}`
+    : userMessage || 'Describe this image.';
+  currentContent.push({ type: 'text', text: finalUserText });
+  inputSteps.push({ type: 'user_input', content: currentContent });
+  return inputSteps;
+}
+
+/** Shared: execute one Nova tool call, recording client actions + usage. */
+function executeToolCall(
+  name: string,
+  args: Record<string, unknown>,
+  body: ChatRequestBody,
+  actions: ClientAction[],
+  toolsUsed: string[]
+): Record<string, unknown> {
+  toolsUsed.push(name);
+  if (name === 'get_current_time') {
+    const tz =
+      typeof args.timezone === 'string' && args.timezone
+        ? args.timezone
+        : body.clientTimezone || 'UTC';
+    try {
+      const now = new Date();
+      const formatted = new Intl.DateTimeFormat('en-US', {
+        dateStyle: 'full',
+        timeStyle: 'short',
+        timeZone: tz,
+      }).format(now);
+      return { now: formatted, timezone: tz, iso: now.toISOString() };
+    } catch {
+      const now = new Date();
+      return { now: now.toUTCString(), timezone: 'UTC', iso: now.toISOString() };
+    }
+  }
+  if (name === 'calculate') {
+    const expr = String(args.expression ?? '');
+    return { expression: expr, result: evaluateMathExpression(expr) };
+  }
+  if (name === 'remember') {
+    const fact = String(args.fact ?? '').trim();
+    if (fact) {
+      actions.push({ type: 'remember', fact });
+      return { status: 'remembered', fact };
+    }
+    return { status: 'empty fact, not stored' };
+  }
+  if (name === 'forget') {
+    const query = String(args.query ?? '').trim();
+    if (query) {
+      actions.push({ type: 'forget', query });
+      return { status: 'forgot matching memories', query };
+    }
+    return { status: 'empty query' };
+  }
+  if (name === 'log_mood') {
+    const rawMood = Number(args.mood ?? 3);
+    const mood = Math.max(1, Math.min(5, Math.round(rawMood)));
+    const note = String(args.note ?? '').slice(0, 140);
+    actions.push({ type: 'log_mood', mood, note });
+    return { status: 'logged', mood, note };
+  }
+  return { error: `Unknown tool: ${name}` };
+}
+
+/** Shared: pull web citation sources out of interaction steps. */
+function extractWebSources(
+  steps: Array<Record<string, unknown>>
+): Array<{ url: string; title?: string }> {
+  const webSources: Array<{ url: string; title?: string }> = [];
+  for (const step of steps ?? []) {
+    if (step.type === 'model_output') {
+      for (const block of (step.content ?? []) as Array<Record<string, unknown>>) {
+        if (block.type === 'text') {
+          for (const ann of (block.annotations ?? []) as Array<Record<string, unknown>>) {
+            if (ann.type === 'url_citation' && ann.url) {
+              if (!webSources.some((s) => s.url === ann.url)) {
+                webSources.push({ url: String(ann.url), title: ann.title as string | undefined });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  return webSources;
+}
+
+// ---------------------------------------------------------------------------
+// Server-side per-user store (sync backend)
+// ---------------------------------------------------------------------------
+
+const DATA_DIR = path.join(__dirname, 'data');
+
+interface SyncState {
+  conversations?: unknown[];
+  memories?: string[];
+  moods?: unknown[];
+  documents?: unknown[];
+  journalDays?: string[];
+  achievements?: string[];
+  customTemplates?: unknown[];
+  totalMessages?: number;
+}
+
+function safeUserId(req: express.Request): string {
+  const raw = String(req.headers['x-nova-user'] ?? 'default');
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+  return cleaned || 'default';
+}
+
+function storePath(userId: string): string {
+  return path.join(DATA_DIR, `${userId}.json`);
+}
+
+function readStore(userId: string): SyncState | null {
+  try {
+    const raw = fs.readFileSync(storePath(userId), 'utf8');
+    return JSON.parse(raw) as SyncState;
+  } catch {
+    return null;
+  }
+}
+
+function writeStore(userId: string, state: SyncState): void {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  const tmp = storePath(userId) + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(state));
+  fs.renameSync(tmp, storePath(userId));
+}
+
+interface Mergeable {
+  id?: string;
+  updatedAt?: number;
+}
+
+function mergeById<T extends Mergeable>(server: T[], client: T[]): T[] {
+  const map = new Map<string, T>();
+  for (const item of server) {
+    if (item.id) map.set(item.id, item);
+  }
+  for (const item of client) {
+    if (!item.id) continue;
+    const existing = map.get(item.id);
+    if (!existing || (item.updatedAt ?? 0) >= (existing.updatedAt ?? 0)) {
+      map.set(item.id, item);
+    }
+  }
+  return Array.from(map.values());
+}
+
+function mergeStates(server: SyncState, client: SyncState): SyncState {
+  const memSet = new Map<string, string>();
+  for (const m of server.memories ?? []) memSet.set(m.toLowerCase(), m);
+  for (const m of client.memories ?? []) memSet.set(m.toLowerCase(), m);
+
+  const moodMap = new Map<string, unknown>();
+  for (const m of (server.moods ?? []) as Mergeable[]) if (m.id) moodMap.set(m.id, m);
+  for (const m of (client.moods ?? []) as Mergeable[]) if (m.id) moodMap.set(m.id, m);
+
+  const docMap = new Map<string, unknown>();
+  for (const d of (server.documents ?? []) as Array<{ name?: string }>) {
+    if (d.name) docMap.set(d.name, d);
+  }
+  for (const d of (client.documents ?? []) as Array<{ name?: string; addedAt?: number }>) {
+    if (!d.name) continue;
+    const existing = docMap.get(d.name) as { addedAt?: number } | undefined;
+    if (!existing || (d.addedAt ?? 0) >= (existing.addedAt ?? 0)) docMap.set(d.name, d);
+  }
+
+  const tplMap = new Map<string, unknown>();
+  for (const t of (server.customTemplates ?? []) as Mergeable[]) if (t.id) tplMap.set(t.id, t);
+  for (const t of (client.customTemplates ?? []) as Mergeable[]) if (t.id) tplMap.set(t.id, t);
+
+  return {
+    conversations: mergeById(
+      (server.conversations ?? []) as Mergeable[],
+      (client.conversations ?? []) as Mergeable[]
+    ) as unknown[],
+    memories: Array.from(memSet.values()).slice(0, 50),
+    moods: Array.from(moodMap.values()),
+    documents: Array.from(docMap.values()),
+    journalDays: Array.from(new Set([...(server.journalDays ?? []), ...(client.journalDays ?? [])])),
+    achievements: Array.from(new Set([...(server.achievements ?? []), ...(client.achievements ?? [])])),
+    customTemplates: Array.from(tplMap.values()),
+    totalMessages: Math.max(server.totalMessages ?? 0, client.totalMessages ?? 0),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Mock AI for development/verification without a Gemini key
+// ---------------------------------------------------------------------------
+
+function mockReplyFor(body: ChatRequestBody): { text: string; actions: ClientAction[] } {
+  const msg = (body.message ?? '').toLowerCase();
+  const actions: ClientAction[] = [];
+  let text: string;
+  if (msg.includes('remember')) {
+    const fact = body.message.replace(/remember[:\s]*/i, '').trim() || 'something';
+    actions.push({ type: 'remember', fact });
+    text = `Got it — I'll remember that ${fact}.`;
+  } else if (msg.includes('time')) {
+    text = `It's ${new Date().toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} right now.`;
+  } else if (/\d+\s*[+\-*/]\s*\d+/.test(msg)) {
+    text = `That works out to ${evaluateMathExpression(msg.replace(/[^\d+\-*/().%\s]/g, ''))}.`;
+  } else {
+    text = `This is a mock Nova reply (no GEMINI_API_KEY configured). You said: "${body.message}". Streaming works token by token, and once a real key is set this becomes a genuine answer.`;
+  }
+  return { text, actions };
+}
+
+// ---------------------------------------------------------------------------
+
 async function createServer() {
   const app = express();
   app.use(express.json({ limit: '15mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY), mock: MOCK_AI });
   });
+
+  // ---- Sync endpoints -----------------------------------------------------
+
+  app.get('/api/sync/pull', (req, res) => {
+    const userId = safeUserId(req);
+    const state = readStore(userId);
+    if (!state) {
+      res.json({ empty: true });
+      return;
+    }
+    res.json(state);
+  });
+
+  app.post('/api/sync/push', (req, res) => {
+    try {
+      const userId = safeUserId(req);
+      const clientState = (req.body ?? {}) as SyncState;
+      const serverState = readStore(userId) ?? {};
+      const merged = mergeStates(serverState, clientState);
+      writeStore(userId, merged);
+      res.json({ ok: true, state: merged });
+    } catch (err) {
+      console.error('Sync push error:', err);
+      res.status(500).json({ error: 'sync failed' });
+    }
+  });
+
+  // ---- Chat (non-streaming, kept for compatibility) -----------------------
 
   app.post('/api/chat', async (req, res) => {
     try {
@@ -253,59 +541,16 @@ async function createServer() {
         return;
       }
 
+      if (MOCK_AI) {
+        const mock = mockReplyFor(body);
+        res.json({ text: mock.text, actions: mock.actions, toolsUsed: [], webSources: [] });
+        return;
+      }
+
       const ai = getAiClient();
       const model = 'gemini-helium';
       const tools = buildNovaTools(body.disabledTools ?? [], Boolean(body.webSearch));
-
-      // Build conversation turns using Interactions API stateless step replay
-      const inputSteps: Array<Record<string, unknown>> = [];
-      const recentHistory = (body.history ?? []).slice(-16);
-
-      for (const msg of recentHistory) {
-        if (msg.role === 'user') {
-          const content: Array<Record<string, unknown>> = [];
-          if (msg.imageDataUrl) {
-            const parsed = parseDataUrl(msg.imageDataUrl);
-            if (parsed) {
-              content.push({
-                type: 'image',
-                mime_type: parsed.mime_type,
-                data: parsed.data,
-              });
-            }
-          }
-          if (msg.text) {
-            content.push({ type: 'text', text: msg.text });
-          }
-          if (content.length > 0) {
-            inputSteps.push({ type: 'user_input', content });
-          }
-        } else if (msg.role === 'assistant' && msg.text) {
-          inputSteps.push({
-            type: 'model_output',
-            content: [{ type: 'text', text: msg.text }],
-          });
-        }
-      }
-
-      const currentContent: Array<Record<string, unknown>> = [];
-      if (body.imageDataUrl) {
-        const parsed = parseDataUrl(body.imageDataUrl);
-        if (parsed) {
-          currentContent.push({
-            type: 'image',
-            mime_type: parsed.mime_type,
-            data: parsed.data,
-          });
-        }
-      }
-
-      const finalUserText = body.ragContext
-        ? `${body.ragContext}\n\nUser question: ${userMessage || 'Describe this image.'}`
-        : userMessage || 'Describe this image.';
-      currentContent.push({ type: 'text', text: finalUserText });
-      inputSteps.push({ type: 'user_input', content: currentContent });
-
+      const inputSteps = buildInputSteps(body);
       const systemInstruction =
         body.systemInstruction ||
         'You are Nova, a helpful, concise personal assistant.';
@@ -313,7 +558,6 @@ async function createServer() {
       const actions: ClientAction[] = [];
       const toolsUsed: string[] = [];
 
-      // First turn
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       let interaction: any = await ai.interactions.create({
         model,
@@ -325,7 +569,6 @@ async function createServer() {
         store: false,
       });
 
-      // Handle up to 3 tool-call rounds
       let accumulatedSteps = [...inputSteps];
       for (let round = 0; round < 3; round++) {
         const steps = (interaction.steps ?? []) as Array<Record<string, unknown>>;
@@ -337,55 +580,7 @@ async function createServer() {
         const resultSteps = functionCalls.map((call) => {
           const name = String(call.name ?? '');
           const args = (call.arguments ?? {}) as Record<string, unknown>;
-          toolsUsed.push(name);
-
-          let output: Record<string, unknown>;
-          if (name === 'get_current_time') {
-            const tz =
-              typeof args.timezone === 'string' && args.timezone
-                ? args.timezone
-                : body.clientTimezone || 'UTC';
-            try {
-              const now = new Date();
-              const formatted = new Intl.DateTimeFormat('en-US', {
-                dateStyle: 'full',
-                timeStyle: 'short',
-                timeZone: tz,
-              }).format(now);
-              output = { now: formatted, timezone: tz, iso: now.toISOString() };
-            } catch {
-              const now = new Date();
-              output = { now: now.toUTCString(), timezone: 'UTC', iso: now.toISOString() };
-            }
-          } else if (name === 'calculate') {
-            const expr = String(args.expression ?? '');
-            output = { expression: expr, result: evaluateMathExpression(expr) };
-          } else if (name === 'remember') {
-            const fact = String(args.fact ?? '').trim();
-            if (fact) {
-              actions.push({ type: 'remember', fact });
-              output = { status: 'remembered', fact };
-            } else {
-              output = { status: 'empty fact, not stored' };
-            }
-          } else if (name === 'forget') {
-            const query = String(args.query ?? '').trim();
-            if (query) {
-              actions.push({ type: 'forget', query });
-              output = { status: 'forgot matching memories', query };
-            } else {
-              output = { status: 'empty query' };
-            }
-          } else if (name === 'log_mood') {
-            const rawMood = Number(args.mood ?? 3);
-            const mood = Math.max(1, Math.min(5, Math.round(rawMood)));
-            const note = String(args.note ?? '').slice(0, 140);
-            actions.push({ type: 'log_mood', mood, note });
-            output = { status: 'logged', mood, note };
-          } else {
-            output = { error: `Unknown tool: ${name}` };
-          }
-
+          const output = executeToolCall(name, args, body, actions, toolsUsed);
           return {
             type: 'function_result',
             call_id: String(call.id ?? ''),
@@ -407,22 +602,9 @@ async function createServer() {
         });
       }
 
-      const webSources: Array<{ url: string; title?: string }> = [];
-      for (const step of interaction.steps ?? []) {
-        if (step.type === 'model_output') {
-          for (const block of step.content ?? []) {
-            if (block.type === 'text') {
-              for (const ann of block.annotations ?? []) {
-                if (ann.type === 'url_citation' && ann.url) {
-                  if (!webSources.some((s) => s.url === ann.url)) {
-                    webSources.push({ url: ann.url, title: ann.title });
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
+      const webSources = extractWebSources(
+        (interaction.steps ?? []) as Array<Record<string, unknown>>
+      );
 
       const replyText =
         typeof interaction.output_text === 'string' && interaction.output_text.trim()
@@ -446,6 +628,130 @@ async function createServer() {
             ? 403
             : 500;
       res.status(status).json({ error: message });
+    }
+  });
+
+  // ---- Chat (streaming, SSE) -----------------------------------------------
+  //
+  // SSE event shapes (one JSON object per `data:` line):
+  //   { type: 'token', text }      — streamed reply fragment
+  //   { type: 'tool', name }       — a tool call is being executed
+  //   { type: 'done', actions, toolsUsed, webSources }
+  //   { type: 'error', error }
+
+  app.post('/api/chat/stream', async (req, res) => {
+    const body = req.body as ChatRequestBody;
+    const userMessage = (body.message ?? '').trim();
+    if (!userMessage && !body.imageDataUrl) {
+      res.status(400).json({ error: 'Message or image is required.' });
+      return;
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    const send = (obj: Record<string, unknown>) => {
+      res.write(`data: ${JSON.stringify(obj)}\n\n`);
+    };
+
+    try {
+      if (MOCK_AI) {
+        const mock = mockReplyFor(body);
+        for (const word of mock.text.split(/(?<=\s)/)) {
+          send({ type: 'token', text: word });
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        for (const a of mock.actions) send({ type: 'tool', name: a.type });
+        send({ type: 'done', actions: mock.actions, toolsUsed: mock.actions.map((a) => a.type), webSources: [] });
+        res.end();
+        return;
+      }
+
+      const ai = getAiClient();
+      const model = 'gemini-helium';
+      const tools = buildNovaTools(body.disabledTools ?? [], Boolean(body.webSearch));
+      const inputSteps = buildInputSteps(body);
+      const systemInstruction =
+        body.systemInstruction ||
+        'You are Nova, a helpful, concise personal assistant.';
+
+      const actions: ClientAction[] = [];
+      const toolsUsed: string[] = [];
+      let accumulatedSteps = [...inputSteps];
+      let finalSteps: Array<Record<string, unknown>> = [];
+
+      for (let round = 0; round < 4; round++) {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        const stream: any = await ai.interactions.create({
+          model,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          input: accumulatedSteps as any,
+          system_instruction: systemInstruction,
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          tools: tools as any,
+          store: false,
+          stream: true,
+        });
+
+        const roundSteps = new Map<number, Record<string, unknown>>();
+        let completedSteps: Array<Record<string, unknown>> | null = null;
+
+        for await (const event of stream) {
+          const ev = event as Record<string, unknown>;
+          if (ev.event_type === 'step.delta') {
+            const delta = ev.delta as Record<string, unknown> | undefined;
+            if (delta && delta.type === 'text' && typeof delta.text === 'string') {
+              send({ type: 'token', text: delta.text });
+            }
+          } else if (ev.event_type === 'step.start') {
+            const step = (ev.step ?? {}) as Record<string, unknown>;
+            const index = typeof ev.index === 'number' ? ev.index : roundSteps.size;
+            roundSteps.set(index, { ...step });
+          } else if (ev.event_type === 'interaction.completed') {
+            const interaction = (ev.interaction ?? {}) as Record<string, unknown>;
+            if (Array.isArray(interaction.steps)) {
+              completedSteps = interaction.steps as Array<Record<string, unknown>>;
+            }
+          }
+        }
+
+        // Prefer the completed interaction's authoritative step list; fall
+        // back to whatever step.start events accumulated during the stream.
+        finalSteps =
+          completedSteps && completedSteps.length > 0
+            ? completedSteps
+            : Array.from(roundSteps.values());
+        const functionCalls = finalSteps.filter((s) => s.type === 'function_call');
+        if (functionCalls.length === 0) break;
+
+        accumulatedSteps = [...accumulatedSteps, ...finalSteps];
+        const resultSteps = functionCalls.map((call) => {
+          const name = String(call.name ?? '');
+          const args = (call.arguments ?? {}) as Record<string, unknown>;
+          send({ type: 'tool', name });
+          const output = executeToolCall(name, args, body, actions, toolsUsed);
+          return {
+            type: 'function_result',
+            call_id: String(call.id ?? ''),
+            name,
+            result: JSON.stringify(output),
+          };
+        });
+        accumulatedSteps = [...accumulatedSteps, ...resultSteps];
+      }
+
+      const webSources = extractWebSources(finalSteps);
+      send({ type: 'done', actions, toolsUsed, webSources });
+      res.end();
+    } catch (err) {
+      console.error('Chat stream error:', err);
+      const message =
+        err instanceof Error ? err.message : 'Failed to generate a response.';
+      send({ type: 'error', error: message });
+      res.end();
     }
   });
 

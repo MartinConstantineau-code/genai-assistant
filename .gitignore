@@ -50,3 +50,7 @@ app.*.map.json
 # Signing material — never commit
 android/key.properties
 android/upload-keystore.jks
+data/
+.gradle/
+node_modules/
+dist/
