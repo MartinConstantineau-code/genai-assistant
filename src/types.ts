@@ -110,6 +110,8 @@ export interface NovaSettings {
   thinkingMode: ThinkingMode;
   /** When true, chat runs on-device / local AI first instead of cloud Gemini */
   preferLocalAi: boolean;
+  /** Opt-in cross-device cloud sync. Off means personal data stays on this device. */
+  cloudSyncEnabled: boolean;
   /** Which local AI engine to use on Web */
   localAiProvider: LocalAiProvider;
   /** Selected WebGPU MLC model id */

@@ -12,6 +12,7 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.MessageCallback
 import com.google.ai.edge.litertlm.SamplerConfig
 import java.io.File
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
@@ -32,13 +33,7 @@ data class ModelPreset(
 )
 
 val MODEL_PRESETS = listOf(
-    ModelPreset(
-        id = "gemma3n2b",
-        label = "Gemma 3n E2B — best quality, ~1.9 GB",
-        url = "https://huggingface.co/litert-community/gemma-3n-E2B-it-int4/resolve/main/gemma-3n-E2B-it-int4.litertlm",
-        fileName = "gemma-3n-E2B-it-int4.litertlm",
-        sizeMb = 1900,
-    ),
+    // Qwen is publicly downloadable without a Hugging Face account/license gate.
     ModelPreset(
         id = "qwen2vl2b",
         label = "Qwen2-VL 2B — vision-capable, ~1.7 GB",
@@ -80,15 +75,20 @@ class OnDeviceEngine(private val context: Context) {
             partial.delete()
             try {
                 val request = Request.Builder().url(preset.url).build()
+                var total = -1L
+                var read = 0L
                 client.newCall(request).execute().use { response ->
                     if (!response.isSuccessful) {
                         return@withContext Result.failure(Exception("download failed: HTTP ${response.code}"))
                     }
-                    val total = response.body?.contentLength() ?: -1L
+                    total = response.body?.contentLength() ?: -1L
                     val input = response.body?.byteStream()
                         ?: return@withContext Result.failure(Exception("empty body"))
-                    var read = 0L
+                    read = 0L
                     var lastPct = -1
+                    if (total > 0 && modelsDir().usableSpace < total) {
+                        throw IOException("not enough storage for the on-device model")
+                    }
                     partial.outputStream().use { out ->
                         val buffer = ByteArray(256 * 1024)
                         while (true) {
@@ -106,7 +106,14 @@ class OnDeviceEngine(private val context: Context) {
                         }
                     }
                 }
-                partial.renameTo(target)
+                if (total > 0 && read != total) {
+                    partial.delete()
+                    throw IOException("model download was truncated")
+                }
+                if (!partial.renameTo(target)) {
+                    partial.delete()
+                    throw IOException("could not finalize the model download")
+                }
                 Result.success(target)
             } catch (e: Exception) {
                 partial.delete()

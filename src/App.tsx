@@ -51,8 +51,8 @@ import {
   saveTotalMessages,
 } from './services/storage';
 import { streamChat } from './services/api';
-import { fetchAgentOverview } from './services/agent';
-import { mergeServerIntoLocal, pullSyncState, pushSyncState } from './services/sync';
+import { fetchAgentOverview, loadCachedOverview } from './services/agent';
+import { mergeServerIntoLocal, pullSyncState, pushSyncState, type SyncSnapshot } from './services/sync';
 import { pollNotifications } from './services/notifications';
 import { OnboardingScreen } from './components/OnboardingScreen';
 import { LockScreen, getStoredPinHash } from './components/LockScreen';
@@ -137,6 +137,7 @@ export function App() {
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [initialReaderDoc, setInitialReaderDoc] = useState<string | null>(null);
   const [pendingRemindersCount, setPendingRemindersCount] = useState(0);
+  const [cloudAutomationActivated, setCloudAutomationActivated] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [activeTool, setActiveTool] = useState<string | null>(null);
   const [localModelStatus, setLocalModelStatus] = useState<{
@@ -155,14 +156,15 @@ export function App() {
     [conversations]
   );
 
-  // Load initial pending reminders count for badges
+  // Load pending reminders only when the cloud-backed Automation surface is opened.
   useEffect(() => {
+    if (activeView !== 'automation') return;
     void fetchAgentOverview()
       .then((ov) => setPendingRemindersCount(ov.reminders.filter((r) => !r.done).length))
       .catch(() => {
         /* offline */
       });
-  }, []);
+  }, [activeView]);
 
   // Ensure activeConvId always points to an existing conversation
   useEffect(() => {
@@ -182,10 +184,23 @@ export function App() {
   useEffect(() => saveCustomTemplates(customTemplates), [customTemplates]);
   useEffect(() => saveTotalMessages(totalMessages), [totalMessages]);
 
-  // Hydrate full-fidelity IndexedDB data (images + semantic embeddings) first,
-  // then pull cloud sync state and merge without resurrecting tombstoned deletions.
+  // Hydrate full-fidelity IndexedDB data (images + semantic embeddings) first.
+  // Cloud sync is opt-in: when enabled, pull server state and merge without
+  // resurrecting tombstoned deletions.
   const syncReadyRef = React.useRef(false);
   const firstSyncDone = React.useRef(false);
+  const [syncReadyVersion, setSyncReadyVersion] = useState(0);
+
+  const applySyncSnapshot = useCallback((merged: SyncSnapshot) => {
+    setConversations(merged.conversations.length > 0 ? merged.conversations : [createEmptyConversation()]);
+    setMemories(merged.memories);
+    setMoods(merged.moods);
+    setDocuments(merged.documents);
+    setJournalDays(merged.journalDays);
+    setAchievements(merged.achievements);
+    setCustomTemplates(merged.customTemplates);
+    setTotalMessages(merged.totalMessages);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -208,9 +223,16 @@ export function App() {
         setDocuments(idbDocs);
       }
 
+      if (!settings.cloudSyncEnabled) {
+        syncReadyRef.current = true;
+        setSyncReadyVersion((version) => version + 1);
+        return;
+      }
+
       const server = await pullSyncState();
       if (cancelled || !server) {
         syncReadyRef.current = true;
+        if (!cancelled) setSyncReadyVersion((version) => version + 1);
         return;
       }
       const local = {
@@ -224,25 +246,54 @@ export function App() {
         totalMessages: loadTotalMessages(),
       };
       const merged = mergeServerIntoLocal(local, server);
-      setConversations(merged.conversations.length > 0 ? merged.conversations : [createEmptyConversation()]);
-      setMemories(merged.memories);
-      setMoods(merged.moods);
-      setDocuments(merged.documents);
-      setJournalDays(merged.journalDays);
-      setAchievements(merged.achievements);
-      setCustomTemplates(merged.customTemplates);
-      setTotalMessages(merged.totalMessages);
+      applySyncSnapshot(merged);
       syncReadyRef.current = true;
       firstSyncDone.current = true;
+      setSyncReadyVersion((version) => version + 1);
     })();
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [applySyncSnapshot]);
+
+  // If sync is switched on after startup, pull and merge the paired namespace
+  // before allowing the normal debounced push loop to continue.
+  useEffect(() => {
+    if (!settings.cloudSyncEnabled || firstSyncDone.current || !syncReadyRef.current) return;
+    let cancelled = false;
+    syncReadyRef.current = false;
+    void (async () => {
+      const server = await pullSyncState();
+      if (cancelled) return;
+      if (server) {
+        const merged = mergeServerIntoLocal(
+          {
+            conversations,
+            memories,
+            moods,
+            documents,
+            journalDays,
+            achievements,
+            customTemplates,
+            totalMessages,
+          },
+          server
+        );
+        applySyncSnapshot(merged);
+        firstSyncDone.current = true;
+      }
+      syncReadyRef.current = true;
+      setSyncReadyVersion((version) => version + 1);
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings.cloudSyncEnabled, applySyncSnapshot]);
 
   useEffect(() => {
-    if (!syncReadyRef.current) return;
+    if (!settings.cloudSyncEnabled || !syncReadyRef.current) return;
     const handle = window.setTimeout(() => {
       void pushSyncState({
         conversations,
@@ -256,7 +307,7 @@ export function App() {
       });
     }, 2500);
     return () => window.clearTimeout(handle);
-  }, [conversations, memories, moods, documents, journalDays, achievements, customTemplates, totalMessages]);
+  }, [settings.cloudSyncEnabled, syncReadyVersion, conversations, memories, moods, documents, journalDays, achievements, customTemplates, totalMessages]);
 
   // Apply theme, accent tint, chat bubble style, and accessibility text scaling
   useEffect(() => {
@@ -296,10 +347,12 @@ export function App() {
     []
   );
 
-  // Poll for due reminders/routine results; surface as browser notifications
-  // when permitted, and always as in-app toasts.
+  // Poll cloud-backed reminders/routines only after the user uses automation
+  // (or already has active server-side items cached). Fresh local-first installs
+  // do not contact the server in the background.
   useEffect(() => {
     let stopped = false;
+    let handle: number | undefined;
     const check = async () => {
       const items = await pollNotifications();
       if (stopped || items.length === 0) return;
@@ -318,13 +371,23 @@ export function App() {
         }
       }
     };
-    void check();
-    const handle = window.setInterval(() => void check(), 60_000);
+    void (async () => {
+      const cached = await loadCachedOverview();
+      const hasActiveCloudAutomation = Boolean(
+        activeView === 'automation' ||
+          cloudAutomationActivated ||
+          cached?.reminders.some((r) => !r.done && !r.fired) ||
+          cached?.routines.some((r) => r.enabled)
+      );
+      if (stopped || !hasActiveCloudAutomation) return;
+      void check();
+      handle = window.setInterval(() => void check(), 60_000);
+    })();
     return () => {
       stopped = true;
-      window.clearInterval(handle);
+      if (handle !== undefined) window.clearInterval(handle);
     };
-  }, [showToast]);
+  }, [activeView, cloudAutomationActivated, showToast]);
 
   // Global Ctrl+K / Cmd+K shortcut for instant local Command Palette
   useEffect(() => {
@@ -665,8 +728,9 @@ export function App() {
 
       appendAssistantShell();
 
-      const runLocalGeneration = async (reasonToast?: string) => {
+      const runLocalGeneration = async (reasonToast?: string): Promise<string | null> => {
         if (reasonToast) showToast(reasonToast);
+        let localError: string | null = null;
         streamedText = '';
         streamFinished = false;
         streamErrored = false;
@@ -717,26 +781,21 @@ export function App() {
             onError: (error) => {
               setLocalModelStatus(null);
               streamErrored = true;
+              localError = error;
               patchAssistant({ text: error, error: true });
             },
           },
           controller.signal
         );
+        return localError;
       };
 
-      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
-      const shouldStartLocal =
-        Boolean(settings.preferLocalAi) ||
-        (isOffline && settings.autoFallbackToLocal !== false);
-
-      if (shouldStartLocal) {
-        await runLocalGeneration(
-          !settings.preferLocalAi && isOffline
-            ? 'Offline — switched to on-device / local AI'
-            : undefined
-        );
-      } else {
+      const runCloudGeneration = async (): Promise<string | null> => {
         let cloudFailedError: string | null = null;
+        streamedText = '';
+        streamFinished = false;
+        streamErrored = false;
+        patchAssistant({ text: '', error: false });
         await streamChat(
           {
             message: text,
@@ -784,6 +843,20 @@ export function App() {
                   handleLogMood(action.mood, action.note ?? '');
                 }
               }
+              if (
+                toolsUsed.some((tool) =>
+                  ['set_reminder', 'create_routine', 'get_morning_briefing'].includes(tool)
+                )
+              ) {
+                setCloudAutomationActivated(true);
+                void fetchAgentOverview()
+                  .then((ov) =>
+                    setPendingRemindersCount(ov.reminders.filter((r) => !r.done).length)
+                  )
+                  .catch(() => {
+                    /* cache refresh is best-effort */
+                  });
+              }
               patchAssistant({
                 webSources: webSources.length > 0 ? webSources : undefined,
                 toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
@@ -801,22 +874,39 @@ export function App() {
               streamErrored = true;
               cloudFailedError = error;
               setActiveTool(null);
-              const willFallback =
-                !streamedText.trim() &&
-                !controller.signal.aborted &&
-                settings.autoFallbackToLocal !== false;
-              if (!willFallback) {
-                patchAssistant({ text: error, error: true });
-              }
+              patchAssistant({ text: error, error: true });
             },
           },
           controller.signal
         );
+        return cloudFailedError;
+      };
+
+      const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      const requiresCloudCapability = Boolean(imageDataUrl) || settings.webSearch;
+      const shouldStartLocal =
+        !requiresCloudCapability &&
+        (Boolean(settings.preferLocalAi) ||
+          (isOffline && settings.autoFallbackToLocal !== false));
+
+      if (shouldStartLocal) {
+        const localError = await runLocalGeneration(
+          !settings.preferLocalAi && isOffline
+            ? 'Offline — switched to on-device / local AI'
+            : undefined
+        );
+        if (localError && !controller.signal.aborted && !isOffline) {
+          showToast('Local AI unavailable — falling back to cloud Gemini');
+          await runCloudGeneration();
+        }
+      } else {
+        const cloudFailedError = await runCloudGeneration();
 
         // Automatic fallback to local AI if cloud request failed before generating tokens
         if (
           cloudFailedError &&
           !streamedText.trim() &&
+          !imageDataUrl &&
           !controller.signal.aborted &&
           settings.autoFallbackToLocal !== false
         ) {
@@ -1116,7 +1206,7 @@ export function App() {
             onToggleWebSearch={() => updateSettings({ webSearch: !settings.webSearch })}
             onSelectAiMode={(mode) => {
               if (mode === 'local') {
-                updateSettings({ preferLocalAi: true });
+                updateSettings({ preferLocalAi: true, thinkingMode: 'fast' });
               } else {
                 updateSettings({ preferLocalAi: false, thinkingMode: mode });
               }
@@ -1284,6 +1374,7 @@ export function App() {
               assistantName={settings.assistantName || 'Nova'}
               voiceName={settings.voiceName ?? 'Zephyr'}
               voiceEngine={settings.voiceEngine ?? 'auto'}
+              preferLocalAi={Boolean(settings.preferLocalAi)}
               systemInstruction={voiceSystemInstruction}
               isSending={isSending}
               latestAssistantText={lastAssistant?.text ?? ''}
@@ -1325,9 +1416,13 @@ export function App() {
           onChangeThinkingMode={(thinkingMode) =>
             updateSettings({ preferLocalAi: false, thinkingMode })
           }
-          onToggleLocalAi={() =>
-            updateSettings({ preferLocalAi: !settings.preferLocalAi })
-          }
+          onToggleLocalAi={() => {
+            const preferLocalAi = !settings.preferLocalAi;
+            updateSettings({
+              preferLocalAi,
+              ...(preferLocalAi ? { thinkingMode: 'fast' as const } : {}),
+            });
+          }}
           onStartTemplate={handleStartTemplate}
         />
 

@@ -197,6 +197,8 @@ fun NovaApp(startAction: String? = null) {
     var voiceName by remember { mutableStateOf(repo.voiceName) }
     var assistantName by remember { mutableStateOf(repo.assistantName) }
     var serverUrl by remember { mutableStateOf(repo.serverUrl) }
+    var cloudSyncEnabled by remember { mutableStateOf(repo.cloudSyncEnabled) }
+    var cloudAutomationActivated by remember { mutableStateOf(false) }
     var syncCode by remember { mutableStateOf(repo.userId) }
     var isSending by remember { mutableStateOf(false) }
     var activeTool by remember { mutableStateOf<String?>(null) }
@@ -276,6 +278,7 @@ fun NovaApp(startAction: String? = null) {
     }
 
     fun pushSync() {
+        if (!repo.cloudSyncEnabled) return
         scope.launch {
             val merged = repo.syncAll(
                 conversations = conversations.toList(),
@@ -313,13 +316,16 @@ fun NovaApp(startAction: String? = null) {
         }
     }
 
-    // Notification channel + permission
-    DisposableEffect(context) {
+    // Notification channel + permission. Fresh local-first installs are not
+    // prompted until they use cloud-backed automation or already have active items.
+    DisposableEffect(context, currentTab, cloudAutomationActivated) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm?.createNotificationChannel(
             NotificationChannel("nova_reminders", "Nova reminders", NotificationManager.IMPORTANCE_DEFAULT)
         )
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
+        val usesCloudAutomation =
+            currentTab == NovaTab.Automation || cloudAutomationActivated || repo.hasActiveCloudAutomation()
+        if (usesCloudAutomation && android.os.Build.VERSION.SDK_INT >= 33) {
             androidx.core.app.ActivityCompat.requestPermissions(
                 context as android.app.Activity,
                 arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
@@ -329,10 +335,15 @@ fun NovaApp(startAction: String? = null) {
         onDispose { }
     }
 
-    // Poll for fired reminders/routine results every 60s while the app is open.
+    // Poll fired reminders/routine results only after cloud automation is in use.
+    // Fresh local-first installs do not contact the server in the background.
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {
-            val items = repo.pollNotifications()
+            val items = if (cloudAutomationActivated || repo.hasActiveCloudAutomation()) {
+                repo.pollNotifications()
+            } else {
+                emptyList()
+            }
             val nm = context.getSystemService(NotificationManager::class.java)
             items.forEachIndexed { i, (title, body) ->
                 runCatching {
@@ -350,8 +361,9 @@ fun NovaApp(startAction: String? = null) {
         }
     }
 
-    // Full unified sync on startup (conversations, memories, moods, documents, tombstones).
+    // Full unified sync on startup when explicitly enabled (conversations, memories, moods, documents, tombstones).
     androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (!repo.cloudSyncEnabled) return@LaunchedEffect
         val merged = repo.syncAll(
             conversations = conversations.toList(),
             memories = memories.toList(),
@@ -490,24 +502,48 @@ fun NovaApp(startAction: String? = null) {
         }
 
         sendJob = scope.launch {
+            var attemptedLocal = false
             try {
                 val hasAnyLocal = onDeviceEngine.downloadedPreset() != null || repo.localServerUrl.isNotBlank()
-                if (repo.offlineMode && hasAnyLocal && imageDataUrl.isNullOrBlank()) {
-                    runLocalInference()
-                    return@launch
+                val requiresCloudCapability = !imageDataUrl.isNullOrBlank() || repo.webSearch
+                if (repo.offlineMode && hasAnyLocal && !requiresCloudCapability) {
+                    attemptedLocal = true
+                    val localError = runCatching { runLocalInference() }.exceptionOrNull()
+                    if (localError == null) return@launch
+                    if (localError is CancellationException) throw localError
+                    val shellText = conversations.firstOrNull { it.id == convId }
+                        ?.messages?.firstOrNull { it.id == shellId }?.text.orEmpty()
+                    if (shellText.isNotBlank()) throw localError
+                    updateConversation(convId) { conv ->
+                        conv.copy(
+                            messages = conv.messages.map { msg ->
+                                if (msg.id == shellId) msg.copy(text = "", isError = false) else msg
+                            }
+                        )
+                    }
                 }
+                var automationToolUsed = false
                 val res = repo.sendChatStreaming(
                     message = displayPrompt,
                     history = historySnapshot,
                     memories = memories,
                     ragContext = ragBlock,
                     imageDataUrl = imageDataUrl,
-                    onTool = { toolName -> activeTool = toolName },
+                    onTool = { toolName ->
+                        activeTool = toolName
+                        if (toolName in setOf("set_reminder", "create_routine", "get_morning_briefing")) {
+                            automationToolUsed = true
+                        }
+                    },
                     onToken = { token ->
                         activeTool = null
                         patchShell(token)
                     },
                 )
+                if (automationToolUsed) {
+                    cloudAutomationActivated = true
+                    scope.launch { repo.fetchAgentOverview() }
+                }
                 res.rememberedFacts.forEach { fact ->
                     repo.clearDeletedMemory(fact)
                     if (memories.none { it.equals(fact, ignoreCase = true) }) {
@@ -561,7 +597,8 @@ fun NovaApp(startAction: String? = null) {
                 }
                 persistConversations()
             } catch (err: Exception) {
-                val canFallback = repo.autoFallbackToLocal &&
+                val canFallback = !attemptedLocal &&
+                    repo.autoFallbackToLocal &&
                     imageDataUrl.isNullOrBlank() &&
                     (onDeviceEngine.downloadedPreset() != null || repo.localServerUrl.isNotBlank())
                 if (canFallback) {
@@ -829,6 +866,8 @@ fun NovaApp(startAction: String? = null) {
                                 "local" -> {
                                     offlineMode = true
                                     repo.offlineMode = true
+                                    thinkingMode = "fast"
+                                    repo.thinkingMode = "fast"
                                 }
                                 "deep" -> {
                                     offlineMode = false
@@ -920,6 +959,7 @@ fun NovaApp(startAction: String? = null) {
                         speakReplies = speakReplies,
                         voiceEngine = voiceEngine,
                         voiceName = voiceName,
+                        cloudSyncEnabled = cloudSyncEnabled,
                         syncCode = syncCode,
                         chatBubbleRadius = chatBubbleRadius,
                         accentTint = accentTint,
@@ -966,6 +1006,11 @@ fun NovaApp(startAction: String? = null) {
                             voiceName = it
                             repo.voiceName = it
                         },
+                        onCloudSyncEnabledChange = {
+                            cloudSyncEnabled = it
+                            repo.cloudSyncEnabled = it
+                            if (it) pushSync()
+                        },
                         onPreviewVoice = {
                             speechPlayer.speak(
                                 "Hi! I'm $assistantName, speaking with the $voiceName voice.",
@@ -991,7 +1036,7 @@ fun NovaApp(startAction: String? = null) {
                             var modelVersion by remember { mutableStateOf(0) }
                             Text("On-device inference", style = MaterialTheme.typography.titleMedium)
                             Text(
-                                "Run Nova offline — free and fully private. Replies come from a model on your phone; server tools (reminders, search) are unavailable offline.",
+                                "Prefer on-device replies — free and private. Cloud is used only as a fallback or for cloud-only capabilities such as web search, images, reminders and deep thinking.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1047,7 +1092,6 @@ fun NovaApp(startAction: String? = null) {
                                         offlineMode = it
                                         repo.offlineMode = it
                                     },
-                                    enabled = downloaded != null || localServerUrl.isNotBlank() || !offlineMode,
                                 )
                             }
                             Row(
@@ -1055,7 +1099,7 @@ fun NovaApp(startAction: String? = null) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("Auto-fallback to local when offline")
+                                Text("Use local AI when cloud is unavailable")
                                 Switch(
                                     checked = autoFallbackToLocal,
                                     onCheckedChange = {
@@ -1280,6 +1324,7 @@ private fun ChatTab(
             val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                 putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Nova")
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
             runCatching { speechLauncher.launch(intent) }
         }
@@ -1293,6 +1338,7 @@ private fun ChatTab(
                     RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                 )
                 putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Nova")
+                putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             }
             runCatching { speechLauncher.launch(intent) }
         }
@@ -1306,6 +1352,7 @@ private fun ChatTab(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Local-First Model Selector Bar: On-Device Local | Fast | Deep Thinking
+        val localModelActive = offlineMode && hasLocalModel
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1321,12 +1368,12 @@ private fun ChatTab(
                 )
             }
             FilterChip(
-                selected = !offlineMode && thinkingMode != "deep",
+                selected = !localModelActive && thinkingMode != "deep",
                 onClick = { onSelectModelMode("fast") },
                 label = { Text("Fast") },
             )
             FilterChip(
-                selected = !offlineMode && thinkingMode == "deep",
+                selected = !localModelActive && thinkingMode == "deep",
                 onClick = { onSelectModelMode("deep") },
                 label = { Text("Deep Thinking") },
             )
@@ -1646,6 +1693,7 @@ private fun ChatTab(
                                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                             )
                             putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Nova")
+                            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                         }
                         runCatching { speechLauncher.launch(intent) }
                     } else {
@@ -1660,6 +1708,7 @@ private fun ChatTab(
                                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
                                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                                     putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Nova")
+                                    putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
                                 }
                                 runCatching { speechLauncher.launch(intent) }
                             }
@@ -1966,6 +2015,7 @@ private fun SettingsTab(
     speakReplies: Boolean,
     voiceEngine: String,
     voiceName: String,
+    cloudSyncEnabled: Boolean,
     syncCode: String,
     chatBubbleRadius: Int,
     accentTint: String,
@@ -1981,6 +2031,7 @@ private fun SettingsTab(
     onSpeakRepliesChange: (Boolean) -> Unit,
     onVoiceEngineChange: (String) -> Unit,
     onVoiceNameChange: (String) -> Unit,
+    onCloudSyncEnabledChange: (Boolean) -> Unit,
     onPreviewVoice: () -> Unit,
     onSyncCodeChange: (String) -> Unit,
     pinSet: Boolean,
@@ -2035,7 +2086,7 @@ private fun SettingsTab(
                 FilterChip(
                     selected = voiceEngine != "local",
                     onClick = { onVoiceEngineChange("auto") },
-                    label = { Text("Gemini Neural + Local") },
+                    label = { Text("Device first + cloud fallback") },
                 )
                 FilterChip(
                     selected = voiceEngine == "local",
@@ -2065,12 +2116,28 @@ private fun SettingsTab(
             Text("Web search grounding")
             Switch(checked = webSearch, onCheckedChange = onWebSearchChange)
         }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 12.dp)) {
+                Text("Enable cloud sync")
+                Text(
+                    "Off by default: chats, memories, documents and wellbeing data stay on this device.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = cloudSyncEnabled, onCheckedChange = onCloudSyncEnabledChange)
+        }
         OutlinedTextField(
             value = syncCode,
             onValueChange = onSyncCodeChange,
             label = { Text("Sync code — copy the same code on every device to pair them") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true,
+            enabled = cloudSyncEnabled,
         )
         HorizontalDivider()
         Text("Appearance & Chat Bubbles", style = MaterialTheme.typography.titleMedium)

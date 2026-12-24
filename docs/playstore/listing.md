@@ -6,36 +6,38 @@ Nova: Private AI Assistant
 
 ## Short description (80 chars max)
 
-On-device AI chat: private, offline. Voice, photos, documents — no account.
+Local-first AI chat: private, offline-capable. Voice and documents — no account.
 
 ## Full description
 
-Nova is a private AI assistant that runs entirely on your phone.
+Nova is a local-first private AI assistant. Whenever an on-device or local
+model is available, replies are generated on your phone and your conversation
+history stays on your phone. Cloud AI is used only as a fallback or when you
+explicitly use cloud-backed capabilities such as web search, image generation,
+server reminders, or cross-device sync.
 
-Everything the large cloud assistants do — answer questions, explain
-concepts, do math, search the web — Nova does with a neural network that
-lives on your device. No account. No subscription. No data leaving your
-phone.
+Nova can answer questions, explain concepts, do math, remember facts you ask
+it to remember, and index documents locally. No account. No subscription.
 
 WHAT NOVA DOES
 
 • Chat naturally — streaming answers from an on-device language model
 • Voice conversations — speak your question, hear the answer spoken back
-• Photos — share an image and ask questions about it (vision model)
+• Photos — share an image and ask questions about it (currently cloud-backed)
 • Your documents — import PDFs, ebooks (epub) and Word files, then ask
   questions about their contents, with source citations
-• Agent tools — Nova can check the time, do exact arithmetic, read your
-  battery level, search the web and schedule reminders by itself
+• Agent tools — Nova can check the time, do exact arithmetic, remember facts
+  locally, search the web and schedule reminders when cloud tools are enabled
 • Multiple conversations — organize chats, pick up where you left off
 
 PRIVATE BY DESIGN
 
-• Inference runs on-device: your messages never leave the phone
-• Conversation history is stored locally in a SQLite database you can wipe
-  by clearing app data
+• Inference prefers on-device or local models; cloud is fallback or explicit
+• Conversation history is stored locally; optional cross-device sync is off
+  by default and only enabled in Settings
 • Models download once, then work fully offline
-• Optional: connect your own Google Gemini API key if you want a cloud
-  backend — off by default, your key never leaves your device either
+• Optional cloud features use your configured Nova server; local/offline mode
+  remains available for chat, documents and memory
 
 FREE, HONESTLY
 

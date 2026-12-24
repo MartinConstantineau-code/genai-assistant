@@ -28,6 +28,7 @@ interface VoiceModeOverlayProps {
   assistantName: string;
   voiceName: NovaVoiceName;
   voiceEngine: VoiceEngine;
+  preferLocalAi: boolean;
   systemInstruction: string;
   isSending: boolean;
   latestAssistantText: string;
@@ -69,6 +70,7 @@ export const VoiceModeOverlay: React.FC<VoiceModeOverlayProps> = ({
   assistantName,
   voiceName,
   voiceEngine,
+  preferLocalAi,
   systemInstruction,
   isSending,
   latestAssistantText,
@@ -79,12 +81,9 @@ export const VoiceModeOverlay: React.FC<VoiceModeOverlayProps> = ({
   onClose,
 }) => {
   const initialOnline = typeof navigator === 'undefined' ? true : navigator.onLine;
-  const [mode, setMode] = useState<VoiceModeKind>(
-    initialOnline && voiceEngine !== 'local' ? 'live' : 'classic'
-  );
-  const [phase, setPhase] = useState<VoicePhase>(
-    initialOnline && voiceEngine !== 'local' ? 'connecting' : 'listening'
-  );
+  const useCloudLiveByDefault = initialOnline && voiceEngine !== 'local' && !preferLocalAi;
+  const [mode, setMode] = useState<VoiceModeKind>(useCloudLiveByDefault ? 'live' : 'classic');
+  const [phase, setPhase] = useState<VoicePhase>(useCloudLiveByDefault ? 'connecting' : 'listening');
   const [muted, setMuted] = useState(false);
   const [userCaption, setUserCaption] = useState('');
   const [assistantCaption, setAssistantCaption] = useState('');

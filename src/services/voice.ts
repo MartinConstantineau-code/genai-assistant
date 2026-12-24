@@ -80,10 +80,15 @@ export async function speakWithFallback(
     return 'none';
   }
 
-  const offline = typeof navigator !== 'undefined' && !navigator.onLine;
-  if (options.voiceEngine === 'local' || offline) {
+  const canSpeakLocally = typeof window !== 'undefined' && 'speechSynthesis' in window;
+  if (canSpeakLocally) {
     speakLocal(cleaned, { onStart: options.onStart, onEnd: options.onEnd });
     return 'local';
+  }
+
+  if (options.voiceEngine === 'local') {
+    options.onEnd?.();
+    return 'none';
   }
 
   const controller = new AbortController();

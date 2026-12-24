@@ -55,5 +55,6 @@ android/upload-keystore.jks
 node_modules/
 dist/
 apps/android/app/build/
+apps/android/build/
 *.apk
 dev-dist/

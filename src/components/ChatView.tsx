@@ -344,6 +344,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
     };
   }, []);
 
+  const hasLocalSpeechRecognition = () => {
+    const SpeechRecognitionCtor =
+      (window as unknown as Record<string, unknown>).SpeechRecognition ||
+      (window as unknown as Record<string, unknown>).webkitSpeechRecognition;
+    return typeof SpeechRecognitionCtor === 'function';
+  };
+
   const startLocalSpeechRecognition = () => {
     const SpeechRecognitionCtor =
       (window as unknown as Record<string, unknown>).SpeechRecognition ||
@@ -411,7 +418,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       typeof MediaRecorder !== 'undefined' &&
       Boolean(navigator.mediaDevices?.getUserMedia);
 
-    if (!canRecordCloud) {
+    if ((settings.preferLocalAi && hasLocalSpeechRecognition()) || !canRecordCloud) {
       startLocalSpeechRecognition();
       return;
     }

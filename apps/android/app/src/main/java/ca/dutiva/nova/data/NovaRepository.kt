@@ -154,11 +154,16 @@ class NovaRepository(context: Context) {
         set(value) = prefs.edit().putString("assistant_name", value.ifBlank { "Nova" }).apply()
 
     var offlineMode: Boolean
-        get() = prefs.getBoolean("offline_mode", false)
+        get() = prefs.getBoolean("offline_mode", true)
         set(value) = prefs.edit().putBoolean("offline_mode", value).apply()
 
+    /** Opt-in cross-device cloud sync. Off means personal data remains only on this device. */
+    var cloudSyncEnabled: Boolean
+        get() = prefs.getBoolean("cloud_sync_enabled", false)
+        set(value) = prefs.edit().putBoolean("cloud_sync_enabled", value).apply()
+
     var selectedModel: String
-        get() = prefs.getString("selected_model", "gemma3n2b") ?: "gemma3n2b"
+        get() = prefs.getString("selected_model", "qwen2vl2b") ?: "qwen2vl2b"
         set(value) = prefs.edit().putString("selected_model", value).apply()
 
     var pinHash: String?
@@ -847,6 +852,12 @@ class NovaRepository(context: Context) {
                 locationName = json.optString("locationName").takeIf { it.isNotBlank() && it != "null" },
             )
         }.getOrNull()
+    }
+
+    /** True only after the user has active cloud-backed reminders/routines; keeps fresh installs offline. */
+    fun hasActiveCloudAutomation(): Boolean {
+        val cached = loadCachedOverview() ?: return false
+        return cached.reminders.any { !it.done && !it.fired } || cached.routines.any { it.enabled }
     }
 
     suspend fun fetchAgentOverview(): AgentOverview? = withContext(Dispatchers.IO) {

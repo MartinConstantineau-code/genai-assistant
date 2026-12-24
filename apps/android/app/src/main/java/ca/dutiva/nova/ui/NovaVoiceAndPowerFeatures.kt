@@ -115,9 +115,9 @@ fun stripMarkdownForNativeSpeech(text: String): String {
 }
 
 /**
- * Local-first speech playback: uses Gemini neural TTS (/api/tts WAV) when online &
- * voiceEngine == "auto", seamlessly falling back to on-device Android TextToSpeech
- * when offline, in local mode, or if the cloud endpoint is unreachable.
+ * Local-first speech playback: uses on-device Android TextToSpeech whenever it can
+ * queue speech, with Gemini neural TTS (/api/tts WAV) only as a cloud fallback.
+ * voiceEngine == "local" never uses the cloud endpoint.
  */
 class NovaSpeechPlayer(
     private val context: Context,
@@ -152,9 +152,16 @@ class NovaSpeechPlayer(
             return
         }
 
-        if (repo.voiceEngine == "local" || repo.offlineMode) {
+        val localQueued = tts?.let {
+            it.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, utteranceId) != TextToSpeech.ERROR
+        } == true
+        if (localQueued) {
             onStart()
-            tts?.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+            return
+        }
+
+        if (repo.voiceEngine == "local") {
+            onDone()
             return
         }
 
