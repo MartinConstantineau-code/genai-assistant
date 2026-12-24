@@ -32,13 +32,7 @@ data class ModelPreset(
 )
 
 val MODEL_PRESETS = listOf(
-    ModelPreset(
-        id = "gemma3n2b",
-        label = "Gemma 3n E2B — best quality, ~1.9 GB",
-        url = "https://huggingface.co/litert-community/gemma-3n-E2B-it-int4/resolve/main/gemma-3n-E2B-it-int4.litertlm",
-        fileName = "gemma-3n-E2B-it-int4.litertlm",
-        sizeMb = 1900,
-    ),
+    // Qwen is publicly downloadable without a Hugging Face account/license gate.
     ModelPreset(
         id = "qwen2vl2b",
         label = "Qwen2-VL 2B — vision-capable, ~1.7 GB",

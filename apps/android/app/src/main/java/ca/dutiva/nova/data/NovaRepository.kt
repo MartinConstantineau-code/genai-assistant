@@ -163,7 +163,7 @@ class NovaRepository(context: Context) {
         set(value) = prefs.edit().putBoolean("cloud_sync_enabled", value).apply()
 
     var selectedModel: String
-        get() = prefs.getString("selected_model", "gemma3n2b") ?: "gemma3n2b"
+        get() = prefs.getString("selected_model", "qwen2vl2b") ?: "qwen2vl2b"
         set(value) = prefs.edit().putString("selected_model", value).apply()
 
     var pinHash: String?
