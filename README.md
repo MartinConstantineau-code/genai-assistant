@@ -43,6 +43,6 @@ Point `NOVA_SERVER_URL` in `apps/android/app/build.gradle.kts` (or in the Androi
 - **On-device inference first** (LiteRT-LM): Settings → On-device inference → download the public Qwen2-VL 2B model. Prefer on-device / local AI is enabled by default for new installs. Replies generate entirely on the phone whenever the local path is available — free, offline, private. Cloud Gemini is only the fallback or the explicit path for cloud-only capabilities. First inference is slow while the engine warms up; GPU is used when available with CPU fallback.
 
 ### On-device model notes
-- Models download once from HuggingFace (litert-community) into app-private storage (~1.7 GB — use Wi-Fi)
+- Models download once from HuggingFace (litert-community) into app-private storage (~1.7 GB — use Wi-Fi); downloads are cancellable, resumable, size-checked, and SHA-256-verified before use
 - `apps/android/app/libs/litertlm.aar` is the LiteRT-LM runtime (Apache-2.0, from the flutter_edge_ai distribution)
 - Offline replies use your assistant name + memory facts in the system prompt; vision input, web search, image generation, reminders/routines and deep thinking remain cloud-backed capabilities

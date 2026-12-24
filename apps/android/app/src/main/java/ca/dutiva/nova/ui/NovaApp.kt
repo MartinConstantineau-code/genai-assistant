@@ -71,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
 import java.io.ByteArrayOutputStream
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
@@ -1031,6 +1032,7 @@ fun NovaApp(startAction: String? = null) {
                         },
                         offlineContent = {
                             var downloading by remember { mutableStateOf<String?>(null) }
+                            var downloadJob by remember { mutableStateOf<Job?>(null) }
                             var progress by remember { mutableStateOf(0f) }
                             var downloadError by remember { mutableStateOf<String?>(null) }
                             var modelVersion by remember { mutableStateOf(0) }
@@ -1043,7 +1045,8 @@ fun NovaApp(startAction: String? = null) {
                             val downloaded = onDeviceEngine.downloadedPreset()
                             @Suppress("UNUSED_EXPRESSION") modelVersion
                             ca.dutiva.nova.ondevice.MODEL_PRESETS.forEach { preset ->
-                                val isHere = java.io.File(onDeviceEngine.modelsDir(), preset.fileName).exists() && modelVersion >= 0
+                                val isHere = onDeviceEngine.isDownloaded(preset) && modelVersion >= 0
+                                val partialFile = java.io.File(onDeviceEngine.modelsDir(), preset.fileName + ".part")
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1056,6 +1059,17 @@ fun NovaApp(startAction: String? = null) {
                                                 progress = { progress },
                                                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                                             )
+                                            Text(
+                                                "Downloading — ${(progress * 100).toInt()}%",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        } else if (!isHere && partialFile.exists()) {
+                                            Text(
+                                                "Partial download saved at ${((partialFile.length().toFloat() / preset.expectedBytes) * 100).toInt()}% — Resume continues instead of starting over.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
                                         }
                                     }
                                     if (isHere) {
@@ -1063,17 +1077,50 @@ fun NovaApp(startAction: String? = null) {
                                             onDeviceEngine.deleteModel(preset)
                                             modelVersion++
                                         }) { Text("Delete") }
+                                    } else if (downloading == preset.id) {
+                                        TextButton(onClick = {
+                                            downloadJob?.cancel()
+                                            onDeviceEngine.cancelDownload()
+                                            downloading = null
+                                            downloadJob = null
+                                            downloadError = if (partialFile.exists() && partialFile.length() > 0) {
+                                                "Download cancelled — the partial file is kept so it can resume."
+                                            } else {
+                                                "Download cancelled."
+                                            }
+                                        }) { Text("Cancel") }
                                     } else if (downloading == null) {
                                         TextButton(onClick = {
                                             downloading = preset.id
                                             downloadError = null
-                                            progress = 0f
-                                            scope.launch {
-                                                val r = onDeviceEngine.download(preset) { progress = it }
-                                                downloading = null
-                                                if (r.isSuccess) modelVersion++ else downloadError = r.exceptionOrNull()?.message
+                                            progress = if (partialFile.exists()) {
+                                                (partialFile.length().toFloat() / preset.expectedBytes).coerceIn(0f, 1f)
+                                            } else {
+                                                0f
                                             }
-                                        }) { Text("Download") }
+                                            var job: Job? = null
+                                            job = scope.launch {
+                                                try {
+                                                    val r = onDeviceEngine.download(preset) { progress = it }
+                                                    if (!isActive) return@launch
+                                                    if (r.isSuccess) modelVersion++ else downloadError = r.exceptionOrNull()?.message
+                                                } finally {
+                                                    if (downloadJob === job) {
+                                                        downloading = null
+                                                        downloadJob = null
+                                                    }
+                                                }
+                                            }
+                                            downloadJob = job
+                                        }) { Text(if (partialFile.exists()) "Resume" else "Download") }
+                                        if (partialFile.exists()) {
+                                            TextButton(onClick = {
+                                                onDeviceEngine.deletePartialDownload(preset)
+                                                progress = 0f
+                                                downloadError = null
+                                                modelVersion++
+                                            }) { Text("Discard") }
+                                        }
                                     }
                                 }
                             }
@@ -1085,7 +1132,7 @@ fun NovaApp(startAction: String? = null) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("Prefer on-device / local AI")
+                                Text("Prefer on-device / local AI", modifier = Modifier.weight(1f))
                                 Switch(
                                     checked = offlineMode,
                                     onCheckedChange = {
@@ -1099,7 +1146,7 @@ fun NovaApp(startAction: String? = null) {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Text("Use local AI when cloud is unavailable")
+                                Text("Use local AI when cloud is unavailable", modifier = Modifier.weight(1f))
                                 Switch(
                                     checked = autoFallbackToLocal,
                                     onCheckedChange = {
