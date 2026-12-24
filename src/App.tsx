@@ -189,6 +189,7 @@ export function App() {
   // resurrecting tombstoned deletions.
   const syncReadyRef = React.useRef(false);
   const firstSyncDone = React.useRef(false);
+  const [syncReadyVersion, setSyncReadyVersion] = useState(0);
 
   const applySyncSnapshot = useCallback((merged: SyncSnapshot) => {
     setConversations(merged.conversations.length > 0 ? merged.conversations : [createEmptyConversation()]);
@@ -224,12 +225,14 @@ export function App() {
 
       if (!settings.cloudSyncEnabled) {
         syncReadyRef.current = true;
+        setSyncReadyVersion((version) => version + 1);
         return;
       }
 
       const server = await pullSyncState();
       if (cancelled || !server) {
         syncReadyRef.current = true;
+        if (!cancelled) setSyncReadyVersion((version) => version + 1);
         return;
       }
       const local = {
@@ -246,6 +249,7 @@ export function App() {
       applySyncSnapshot(merged);
       syncReadyRef.current = true;
       firstSyncDone.current = true;
+      setSyncReadyVersion((version) => version + 1);
     })();
     return () => {
       cancelled = true;
@@ -280,6 +284,7 @@ export function App() {
         firstSyncDone.current = true;
       }
       syncReadyRef.current = true;
+      setSyncReadyVersion((version) => version + 1);
     })();
     return () => {
       cancelled = true;
@@ -302,7 +307,7 @@ export function App() {
       });
     }, 2500);
     return () => window.clearTimeout(handle);
-  }, [settings.cloudSyncEnabled, conversations, memories, moods, documents, journalDays, achievements, customTemplates, totalMessages]);
+  }, [settings.cloudSyncEnabled, syncReadyVersion, conversations, memories, moods, documents, journalDays, achievements, customTemplates, totalMessages]);
 
   // Apply theme, accent tint, chat bubble style, and accessibility text scaling
   useEffect(() => {
