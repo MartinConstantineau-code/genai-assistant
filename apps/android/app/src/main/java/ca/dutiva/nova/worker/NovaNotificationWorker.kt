@@ -22,6 +22,7 @@ class NovaNotificationWorker(
 
     override suspend fun doWork(): Result {
         val repo = NovaRepository(applicationContext)
+        if (!repo.hasActiveCloudAutomation()) return Result.success()
         val items = runCatching { repo.pollNotifications() }.getOrDefault(emptyList())
         if (items.isEmpty()) return Result.success()
 

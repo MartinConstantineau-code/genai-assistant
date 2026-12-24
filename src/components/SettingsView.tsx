@@ -256,9 +256,22 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             <h2 className="text-sm font-semibold uppercase tracking-wider" style={{ color: 'var(--nova-primary)' }}>
               Cloud sync
             </h2>
+            <label className="flex items-center justify-between gap-4 cursor-pointer">
+              <div>
+                <div className="text-sm font-medium">Enable cloud sync</div>
+                <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>
+                  Off by default: conversations, memories, documents and wellbeing data stay on this device
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={Boolean(settings.cloudSyncEnabled)}
+                onChange={(e) => onUpdateSettings({ cloudSyncEnabled: e.target.checked })}
+                className="w-4 h-4 accent-[var(--nova-primary)]"
+              />
+            </label>
             <p className="text-xs leading-relaxed" style={{ color: 'var(--nova-muted)' }}>
-              Your conversations, memories, documents and wellbeing data sync to the Nova server
-              automatically. To pair another device, copy this sync code into its Settings —
+              When sync is enabled, pair another device by copying this sync code into its Settings —
               both devices then share one namespace.
             </p>
             <div className="flex items-center gap-2">
@@ -287,8 +300,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 if (!trimmed) return;
                 setUserId(trimmed);
                 setSyncCode(trimmed);
+                onUpdateSettings({ cloudSyncEnabled: true });
                 setPairInput('');
-                setSyncMessage('Paired — reload to pull existing data.');
+                setSyncMessage('Paired — syncing existing data.');
               }}
             >
               <input
@@ -729,7 +743,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div>
                 <div className="text-sm font-medium">Speak replies aloud</div>
                 <div className="text-xs" style={{ color: 'var(--nova-muted)' }}>
-                  Automatically read assistant messages with natural Gemini voices or local offline speech
+                  Automatically read assistant messages on-device first, with cloud voices only as fallback
                 </div>
               </div>
               <input
@@ -749,8 +763,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {[
                   {
                     id: 'auto' as const,
-                    label: 'Gemini Neural + Local fallback',
-                    desc: 'Natural cloud voice online, device speech offline',
+                    label: 'Device first + cloud fallback',
+                    desc: 'Uses browser/device speech before cloud voices',
                   },
                   {
                     id: 'local' as const,

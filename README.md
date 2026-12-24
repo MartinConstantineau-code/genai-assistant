@@ -13,7 +13,7 @@ npm install
 npm run dev
 ```
 
-Set `GEMINI_API_KEY` in the server environment (see `.env.example`).
+Set `GEMINI_API_KEY` in the server environment only when you want cloud fallback/tools (see `.env.example`). Nova is local-first: chat prefers an on-device or local model, personal data remains on the device unless cloud sync is explicitly enabled, and document extraction/RAG run locally before any cloud fallback.
 
 ## Building the Native Android App
 
@@ -29,9 +29,9 @@ Point `NOVA_SERVER_URL` in `apps/android/app/build.gradle.kts` (or in the Androi
 ## Feature overview
 
 **Shared backend** (`server.ts` + `server-agent.ts`):
-- Streaming chat (SSE, token-by-token) over the Gemini Interactions API, with multi-round tool calling
+- Streaming chat (SSE, token-by-token) over the Gemini Interactions API as the cloud fallback, with multi-round tool calling
 - Agent tools: weather (open-meteo), reminders, recurring routines (fired server-side even with no client open), morning briefing, full-page web reading, image generation (Imagen), SMS/call drafting (deep links), calculator, memory capture, mood logging
-- Cross-device sync (`/api/sync/pull|push`) — union-merge semantics; pair devices by copying the sync code in Settings
+- Opt-in cross-device sync (`/api/sync/pull|push`) — off by default; union-merge semantics when explicitly enabled
 - Per-user JSON store under `data/`; notification outbox polled by clients
 
 **Web client** (`src/`):
@@ -40,9 +40,9 @@ Point `NOVA_SERVER_URL` in `apps/android/app/build.gradle.kts` (or in the Androi
 
 **Android app** (`apps/android/`):
 - Everything above plus: PIN lock, home-screen widget (latest reply preview), launcher shortcuts (new chat / voice), Android notifications for fired reminders, sms:/tel: intent deep links
-- **On-device inference** (LiteRT-LM): Settings → On-device inference → download a model (Gemma 3n E2B or Qwen2-VL 2B), enable Offline mode. Replies then generate entirely on your phone — free, offline, private. Server tools (reminders, web search) are unavailable in offline mode. First inference is slow while the engine warms up; GPU is used when available with CPU fallback.
+- **On-device inference first** (LiteRT-LM): Settings → On-device inference → download a model (Gemma 3n E2B or Qwen2-VL 2B). Prefer on-device / local AI is enabled by default for new installs. Replies generate entirely on the phone whenever the local path is available — free, offline, private. Cloud Gemini is only the fallback or the explicit path for cloud-only capabilities. First inference is slow while the engine warms up; GPU is used when available with CPU fallback.
 
 ### On-device model notes
 - Models download once from HuggingFace (litert-community) into app-private storage (~1.7-1.9 GB — use Wi-Fi)
 - `apps/android/app/libs/litertlm.aar` is the LiteRT-LM runtime (Apache-2.0, from the flutter_edge_ai distribution)
-- Offline replies use your assistant name + memory facts in the system prompt; vision input and tools are cloud-only for now
+- Offline replies use your assistant name + memory facts in the system prompt; vision input, web search, image generation, reminders/routines and deep thinking remain cloud-backed capabilities
