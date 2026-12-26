@@ -186,7 +186,11 @@ internal object NovaLocalBackupCodec {
 
     fun encrypt(backup: NovaLocalBackup, passphrase: CharArray): String {
         backup.validate()
-        return NovaBackupCrypto.encrypt(encode(backup).toString(), passphrase)
+        val plaintext = encode(backup).toString()
+        if (plaintext.length > MAX_FILE_CHARS) {
+            throw BackupValidationException("Backup contents are too large for this version of Nova backup (${MAX_FILE_CHARS / 1024 / 1024} MiB limit).")
+        }
+        return NovaBackupCrypto.encrypt(plaintext, passphrase)
     }
 
     fun decrypt(payload: String, passphrase: CharArray): NovaLocalBackup {
@@ -519,7 +523,7 @@ internal object NovaLocalBackupCodec {
 
     private fun JSONObject.requiredInt(key: String): Int {
         val value = get(key)
-        require(value is Number) { "Backup field $key is malformed" }
+        require(value is Int || value is Long) { "Backup field $key is malformed" }
         val long = value.toLong()
         require(long in Int.MIN_VALUE..Int.MAX_VALUE) { "Backup field $key is out of range" }
         return long.toInt()
@@ -527,7 +531,7 @@ internal object NovaLocalBackupCodec {
 
     private fun JSONObject.requiredLong(key: String): Long {
         val value = get(key)
-        require(value is Number) { "Backup field $key is malformed" }
+        require(value is Int || value is Long) { "Backup field $key is malformed" }
         return value.toLong()
     }
 
