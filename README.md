@@ -40,6 +40,7 @@ Point `NOVA_SERVER_URL` in `apps/android/app/build.gradle.kts` (or in the Androi
 
 **Android app** (`apps/android/`):
 - Everything above plus: PIN lock, home-screen widget (latest reply preview), launcher shortcuts (new chat / voice), Android notifications for fired reminders, sms:/tel: intent deep links
+- Room/SQLite transactional local persistence for conversations, messages, memories, document annotations, wellbeing entries, legacy chat migration, and deletion tombstones; settings and small preferences remain in SharedPreferences
 - **On-device inference first** (LiteRT-LM): Settings → On-device inference → download the public Qwen2-VL 2B model. Prefer on-device / local AI is enabled by default for new installs. Replies generate entirely on the phone whenever the local path is available — free, offline, private. Cloud Gemini is only the fallback or the explicit path for cloud-only capabilities. First inference is slow while the engine warms up; GPU is used when available with CPU fallback.
 
 ### On-device model notes

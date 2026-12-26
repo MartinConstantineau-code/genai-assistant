@@ -2,8 +2,20 @@ package ca.dutiva.nova.data
 
 import android.content.Context
 import ca.dutiva.nova.BuildConfig
+import ca.dutiva.nova.data.db.AnnotationEntity
+import ca.dutiva.nova.data.db.ConversationEntity
+import ca.dutiva.nova.data.db.DocumentEntity
+import ca.dutiva.nova.data.db.LegacyMessageEntity
+import ca.dutiva.nova.data.db.MemoryEntity
+import ca.dutiva.nova.data.db.MessageEntity
+import ca.dutiva.nova.data.db.MoodEntity
+import ca.dutiva.nova.data.db.NovaDatabase
+import ca.dutiva.nova.data.db.StorageMeta
+import ca.dutiva.nova.data.db.TombstoneEntity
+import ca.dutiva.nova.data.db.TombstoneKind
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -119,6 +131,218 @@ data class SyncAllResult(
 class NovaRepository(context: Context) {
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("nova_native_prefs", Context.MODE_PRIVATE)
+    private val db = NovaDatabase.get(appContext)
+    private val dao = db.dao()
+
+    init {
+        migrateLegacyStorageIfNeeded()
+    }
+
+    private fun sourcesToJson(sources: List<String>): String {
+        val arr = JSONArray()
+        sources.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun sourcesFromJson(raw: String): List<String> = runCatching {
+        val arr = JSONArray(raw)
+        List(arr.length()) { arr.getString(it) }
+    }.getOrDefault(emptyList())
+
+    private fun cappedConversations(list: List<NovaConversation>): List<NovaConversation> = list.take(100)
+
+    private fun conversationEntities(list: List<NovaConversation>): List<ConversationEntity> =
+        cappedConversations(list).mapIndexed { index, c ->
+            ConversationEntity(
+                id = c.id,
+                position = index,
+                title = c.title,
+                createdAt = c.createdAt,
+                updatedAt = c.updatedAt,
+                pinned = c.pinned,
+                instructions = c.instructions,
+            )
+        }
+
+    private fun messageEntities(list: List<NovaConversation>): List<MessageEntity> =
+        cappedConversations(list).flatMap { c ->
+            c.messages.takeLast(200).mapIndexed { index, m ->
+                MessageEntity(
+                    id = m.id,
+                    conversationId = c.id,
+                    position = index,
+                    role = m.role,
+                    text = m.text,
+                    sourcesJson = sourcesToJson(m.sources),
+                    isError = m.isError,
+                    createdAt = if (m.createdAt > 0) m.createdAt else System.currentTimeMillis(),
+                    imageDataUrl = m.imageDataUrl,
+                )
+            }
+        }
+
+    private fun legacyMessageEntities(list: List<NovaMessage>): List<LegacyMessageEntity> =
+        list.takeLast(300).mapIndexed { index, m ->
+            LegacyMessageEntity(
+                id = m.id,
+                position = index,
+                role = m.role,
+                text = m.text,
+                sourcesJson = sourcesToJson(m.sources),
+                isError = m.isError,
+            )
+        }
+
+    private fun memoryEntities(list: List<String>): List<MemoryEntity> =
+        list.take(50).mapIndexed { index, fact -> MemoryEntity(fact = fact, position = index) }
+
+    private fun moodEntities(list: List<NovaMood>): List<MoodEntity> =
+        list.takeLast(400).mapIndexed { index, m ->
+            MoodEntity(position = index, at = m.at, mood = m.mood, note = m.note)
+        }
+
+    private fun documentEntities(list: List<NovaDocument>): List<DocumentEntity> =
+        list.mapIndexed { index, d -> DocumentEntity(name = d.name, position = index, content = d.content) }
+
+    private fun annotationEntities(list: List<NovaDocument>): List<AnnotationEntity> =
+        list.flatMap { d ->
+            d.annotations.mapIndexed { index, a ->
+                AnnotationEntity(
+                    documentName = d.name,
+                    id = a.id,
+                    position = index,
+                    kind = a.kind,
+                    color = a.color,
+                    page = a.page,
+                    x = a.x,
+                    y = a.y,
+                    width = a.width,
+                    height = a.height,
+                    quote = a.quote,
+                    note = a.note,
+                    createdAt = a.createdAt,
+                )
+            }
+        }
+
+    private fun tombstoneEntities(kind: String, list: List<String>): List<TombstoneEntity> =
+        list.distinct().takeLast(500).mapIndexed { index, value ->
+            TombstoneEntity(kind = kind, value = value, position = index)
+        }
+
+    private fun legacyLoadStringList(key: String): List<String> {
+        val raw = prefs.getString(key, "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) { arr.getString(it) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun legacyLoadMemories(): List<String> = legacyLoadStringList("memories")
+
+    private fun legacyLoadMoods(): List<NovaMood> {
+        val raw = prefs.getString("moods", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) {
+                val obj = arr.getJSONObject(it)
+                NovaMood(obj.getLong("at"), obj.getInt("mood"), obj.optString("note", ""))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun legacyLoadDocuments(): List<NovaDocument> {
+        val raw = prefs.getString("documents", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) {
+                val obj = arr.getJSONObject(it)
+                NovaDocument(
+                    name = obj.getString("name"),
+                    content = obj.getString("content"),
+                    annotations = parseAnnotations(obj.optJSONArray("annotations")),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun legacyLoadMessages(): List<NovaMessage> {
+        val raw = prefs.getString("messages", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) {
+                val obj = arr.getJSONObject(it)
+                NovaMessage(
+                    id = obj.getString("id"),
+                    role = obj.getString("role"),
+                    text = obj.getString("text"),
+                    sources = runCatching {
+                        val src = obj.optJSONArray("sources") ?: JSONArray()
+                        List(src.length()) { s -> src.getString(s) }
+                    }.getOrDefault(emptyList()),
+                    isError = obj.optBoolean("isError", false),
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun legacyLoadConversations(): List<NovaConversation> {
+        val raw = prefs.getString("conversations", "[]") ?: "[]"
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) {
+                val obj = arr.getJSONObject(it)
+                val msgsArr = obj.optJSONArray("messages") ?: JSONArray()
+                val msgs = List(msgsArr.length()) { mi ->
+                    val m = msgsArr.getJSONObject(mi)
+                    NovaMessage(
+                        id = m.getString("id"),
+                        role = m.getString("role"),
+                        text = m.getString("text"),
+                        isError = m.optBoolean("error", m.optBoolean("isError", false)),
+                        createdAt = m.optLong("createdAt", 0L),
+                        imageDataUrl = m.optString("imageDataUrl").takeIf { s -> s.isNotBlank() },
+                    )
+                }
+                NovaConversation(
+                    id = obj.getString("id"),
+                    title = obj.getString("title"),
+                    createdAt = obj.getLong("createdAt"),
+                    updatedAt = obj.getLong("updatedAt"),
+                    pinned = obj.optBoolean("pinned", false),
+                    instructions = obj.optString("instructions").takeIf { s -> s.isNotBlank() },
+                    messages = msgs,
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun legacyImportComplete(): Boolean = runBlocking {
+        dao.storageMeta(StorageMeta.LEGACY_IMPORT_COMPLETE) == "true"
+    }
+
+    private fun migrateLegacyStorageIfNeeded() {
+        if (legacyImportComplete()) return
+        synchronized(NovaDatabase::class.java) {
+            if (legacyImportComplete()) return
+            val conversations = legacyLoadConversations()
+            val documents = legacyLoadDocuments()
+            runBlocking {
+                dao.importLegacy(
+                    conversations = conversationEntities(conversations),
+                    messages = messageEntities(conversations),
+                    legacyMessages = legacyMessageEntities(legacyLoadMessages()),
+                    memories = memoryEntities(legacyLoadMemories()),
+                    moods = moodEntities(legacyLoadMoods()),
+                    documents = documentEntities(documents),
+                    annotations = annotationEntities(documents),
+                    tombstones = tombstoneEntities(TombstoneKind.CONVERSATION, legacyLoadStringList("deleted_conv_ids")) +
+                        tombstoneEntities(TombstoneKind.DOCUMENT, legacyLoadStringList("deleted_doc_names")) +
+                        tombstoneEntities(TombstoneKind.MEMORY, legacyLoadStringList("deleted_memories")),
+                )
+            }
+        }
+    }
 
     private fun pdfDir(): java.io.File = java.io.File(appContext.filesDir, "nova_pdfs").apply { mkdirs() }
 
@@ -284,18 +508,12 @@ class NovaRepository(context: Context) {
         }.getOrNull()
     }
 
-    fun loadMemories(): List<String> {
-        val raw = prefs.getString("memories", "[]") ?: "[]"
-        return runCatching {
-            val arr = JSONArray(raw)
-            List(arr.length()) { arr.getString(it) }
-        }.getOrDefault(emptyList())
+    fun loadMemories(): List<String> = runBlocking {
+        dao.memories().map { it.fact }
     }
 
     fun saveMemories(list: List<String>) {
-        val arr = JSONArray()
-        list.take(50).forEach { arr.put(it) }
-        prefs.edit().putString("memories", arr.toString()).apply()
+        runBlocking { dao.replaceMemories(memoryEntities(list)) }
     }
 
     private fun parseAnnotations(arr: JSONArray?): List<NovaAnnotation> {
@@ -338,51 +556,40 @@ class NovaRepository(context: Context) {
         return arr
     }
 
-    fun loadDocuments(): List<NovaDocument> {
-        val raw = prefs.getString("documents", "[]") ?: "[]"
-        return runCatching {
-            val arr = JSONArray(raw)
-            List(arr.length()) {
-                val obj = arr.getJSONObject(it)
-                NovaDocument(
-                    name = obj.getString("name"),
-                    content = obj.getString("content"),
-                    annotations = parseAnnotations(obj.optJSONArray("annotations")),
-                )
-            }
-        }.getOrDefault(emptyList())
+    fun loadDocuments(): List<NovaDocument> = runBlocking {
+        dao.documents().map { d ->
+            NovaDocument(
+                name = d.name,
+                content = d.content,
+                annotations = dao.annotations(d.name).map { a ->
+                    NovaAnnotation(
+                        id = a.id,
+                        kind = a.kind,
+                        color = a.color,
+                        page = a.page,
+                        x = a.x,
+                        y = a.y,
+                        width = a.width,
+                        height = a.height,
+                        quote = a.quote,
+                        note = a.note,
+                        createdAt = a.createdAt,
+                    )
+                },
+            )
+        }
     }
 
     fun saveDocuments(docs: List<NovaDocument>) {
-        val arr = JSONArray()
-        docs.forEach { d ->
-            arr.put(
-                JSONObject()
-                    .put("name", d.name)
-                    .put("content", d.content)
-                    .put("annotations", serializeAnnotations(d.annotations))
-            )
-        }
-        prefs.edit().putString("documents", arr.toString()).apply()
+        runBlocking { dao.replaceDocuments(documentEntities(docs), annotationEntities(docs)) }
     }
 
-    fun loadMoods(): List<NovaMood> {
-        val raw = prefs.getString("moods", "[]") ?: "[]"
-        return runCatching {
-            val arr = JSONArray(raw)
-            List(arr.length()) {
-                val obj = arr.getJSONObject(it)
-                NovaMood(obj.getLong("at"), obj.getInt("mood"), obj.optString("note", ""))
-            }
-        }.getOrDefault(emptyList())
+    fun loadMoods(): List<NovaMood> = runBlocking {
+        dao.moods().map { NovaMood(at = it.at, mood = it.mood, note = it.note) }
     }
 
     fun saveMoods(moods: List<NovaMood>) {
-        val arr = JSONArray()
-        moods.takeLast(400).forEach { m ->
-            arr.put(JSONObject().put("at", m.at).put("mood", m.mood).put("note", m.note))
-        }
-        prefs.edit().putString("moods", arr.toString()).apply()
+        runBlocking { dao.replaceMoods(moodEntities(moods)) }
     }
 
     fun retrieveRelevantDocs(query: String, docs: List<NovaDocument>): Pair<String, List<String>> {
@@ -437,159 +644,94 @@ class NovaRepository(context: Context) {
 
     // ---- Message persistence ------------------------------------------------
 
-    fun loadMessages(): List<NovaMessage> {
-        val raw = prefs.getString("messages", "[]") ?: "[]"
-        return runCatching {
-            val arr = JSONArray(raw)
-            List(arr.length()) {
-                val obj = arr.getJSONObject(it)
-                NovaMessage(
-                    id = obj.getString("id"),
-                    role = obj.getString("role"),
-                    text = obj.getString("text"),
-                    sources = runCatching {
-                        val src = obj.optJSONArray("sources") ?: JSONArray()
-                        List(src.length()) { s -> src.getString(s) }
-                    }.getOrDefault(emptyList()),
-                    isError = obj.optBoolean("isError", false),
-                )
-            }
-        }.getOrDefault(emptyList())
+    fun loadMessages(): List<NovaMessage> = runBlocking {
+        dao.legacyMessages().map {
+            NovaMessage(
+                id = it.id,
+                role = it.role,
+                text = it.text,
+                sources = sourcesFromJson(it.sourcesJson),
+                isError = it.isError,
+            )
+        }
     }
 
     fun saveMessages(list: List<NovaMessage>) {
-        val arr = JSONArray()
-        list.takeLast(300).forEach { m ->
-            val src = JSONArray()
-            m.sources.forEach { src.put(it) }
-            arr.put(
-                JSONObject()
-                    .put("id", m.id)
-                    .put("role", m.role)
-                    .put("text", m.text)
-                    .put("sources", src)
-                    .put("isError", m.isError)
-            )
-        }
-        prefs.edit().putString("messages", arr.toString()).apply()
+        runBlocking { dao.replaceLegacyMessages(legacyMessageEntities(list)) }
     }
 
     // ---- Conversations (sync-compatible with the web client) -------------------
 
-    fun loadConversations(): List<NovaConversation> {
-        val raw = prefs.getString("conversations", "[]") ?: "[]"
-        return runCatching {
-            val arr = JSONArray(raw)
-            List(arr.length()) {
-                val obj = arr.getJSONObject(it)
-                val msgsArr = obj.optJSONArray("messages") ?: JSONArray()
-                val msgs = List(msgsArr.length()) { mi ->
-                    val m = msgsArr.getJSONObject(mi)
+    fun loadConversations(): List<NovaConversation> = runBlocking {
+        dao.conversations().map { c ->
+            NovaConversation(
+                id = c.id,
+                title = c.title,
+                createdAt = c.createdAt,
+                updatedAt = c.updatedAt,
+                pinned = c.pinned,
+                instructions = c.instructions,
+                messages = dao.messages(c.id).map { m ->
                     NovaMessage(
-                        id = m.getString("id"),
-                        role = m.getString("role"),
-                        text = m.getString("text"),
-                        isError = m.optBoolean("error", m.optBoolean("isError", false)),
-                        createdAt = m.optLong("createdAt", 0L),
-                        imageDataUrl = m.optString("imageDataUrl").takeIf { s -> s.isNotBlank() },
+                        id = m.id,
+                        role = m.role,
+                        text = m.text,
+                        sources = sourcesFromJson(m.sourcesJson),
+                        isError = m.isError,
+                        createdAt = m.createdAt,
+                        imageDataUrl = m.imageDataUrl,
                     )
-                }
-                NovaConversation(
-                    id = obj.getString("id"),
-                    title = obj.getString("title"),
-                    createdAt = obj.getLong("createdAt"),
-                    updatedAt = obj.getLong("updatedAt"),
-                    pinned = obj.optBoolean("pinned", false),
-                    instructions = obj.optString("instructions").takeIf { s -> s.isNotBlank() },
-                    messages = msgs,
-                )
-            }
-        }.getOrDefault(emptyList())
+                },
+            )
+        }
     }
 
     fun saveConversations(list: List<NovaConversation>) {
-        val arr = JSONArray()
-        list.take(100).forEach { c ->
-            val msgs = JSONArray()
-            c.messages.takeLast(200).forEach { m ->
-                msgs.put(
-                    JSONObject()
-                        .put("id", m.id)
-                        .put("role", m.role)
-                        .put("text", m.text)
-                        .put("createdAt", if (m.createdAt > 0) m.createdAt else System.currentTimeMillis())
-                        .put("error", m.isError)
-                        .apply { m.imageDataUrl?.let { put("imageDataUrl", it) } }
-                )
-            }
-            arr.put(
-                JSONObject()
-                    .put("id", c.id)
-                    .put("title", c.title)
-                    .put("createdAt", c.createdAt)
-                    .put("updatedAt", c.updatedAt)
-                    .put("pinned", c.pinned)
-                    .apply { c.instructions?.let { put("instructions", it) } }
-                    .put("messages", msgs)
-            )
-        }
-        prefs.edit().putString("conversations", arr.toString()).apply()
+        runBlocking { dao.replaceConversations(conversationEntities(list), messageEntities(list)) }
     }
 
     // ---- Deletion Tombstones & Unified Sync ----------------------------------
 
-    private fun loadStringList(key: String): List<String> {
-        val raw = prefs.getString(key, "[]") ?: "[]"
-        return runCatching {
-            val arr = JSONArray(raw)
-            List(arr.length()) { arr.getString(it) }
-        }.getOrDefault(emptyList())
+    private fun tombstoneKind(key: String): String = when (key) {
+        "deleted_conv_ids" -> TombstoneKind.CONVERSATION
+        "deleted_doc_names" -> TombstoneKind.DOCUMENT
+        "deleted_memories" -> TombstoneKind.MEMORY
+        else -> key
+    }
+
+    private fun loadStringList(key: String): List<String> = runBlocking {
+        dao.tombstones(tombstoneKind(key)).map { it.value }
     }
 
     private fun saveStringList(key: String, list: List<String>) {
-        val arr = JSONArray()
-        list.distinct().takeLast(500).forEach { arr.put(it) }
-        prefs.edit().putString(key, arr.toString()).apply()
+        val kind = tombstoneKind(key)
+        runBlocking { dao.replaceTombstones(kind, tombstoneEntities(kind, list)) }
     }
 
     fun loadDeletedConversationIds(): List<String> = loadStringList("deleted_conv_ids")
     fun recordDeletedConversation(id: String) {
-        val cur = loadDeletedConversationIds().toMutableList()
-        if (id !in cur) {
-            cur.add(id)
-            saveStringList("deleted_conv_ids", cur)
-        }
+        runBlocking { dao.addTombstone(TombstoneKind.CONVERSATION, id) }
     }
 
     fun loadDeletedDocumentNames(): List<String> = loadStringList("deleted_doc_names")
     fun recordDeletedDocument(name: String) {
-        val cur = loadDeletedDocumentNames().toMutableList()
-        if (name !in cur) {
-            cur.add(name)
-            saveStringList("deleted_doc_names", cur)
-        }
+        runBlocking { dao.addTombstone(TombstoneKind.DOCUMENT, name) }
     }
 
     fun clearDeletedDocument(name: String) {
-        val cur = loadDeletedDocumentNames()
-        if (name in cur) saveStringList("deleted_doc_names", cur.filterNot { it == name })
+        runBlocking { dao.deleteTombstone(TombstoneKind.DOCUMENT, name) }
     }
 
     fun loadDeletedMemories(): List<String> = loadStringList("deleted_memories")
     fun recordDeletedMemory(fact: String) {
         val key = fact.trim().lowercase()
         if (key.isEmpty()) return
-        val cur = loadDeletedMemories().toMutableList()
-        if (key !in cur) {
-            cur.add(key)
-            saveStringList("deleted_memories", cur)
-        }
+        runBlocking { dao.addTombstone(TombstoneKind.MEMORY, key) }
     }
 
     fun clearDeletedMemory(fact: String) {
         val key = fact.trim().lowercase()
-        val cur = loadDeletedMemories()
-        if (key in cur) saveStringList("deleted_memories", cur.filterNot { it == key })
+        runBlocking { dao.deleteTombstone(TombstoneKind.MEMORY, key) }
     }
 
     /** Full unified sync across conversations, memories, moods, documents, and deletion tombstones. */
