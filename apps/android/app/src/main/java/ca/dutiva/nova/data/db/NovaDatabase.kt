@@ -334,7 +334,10 @@ abstract class NovaDatabase : RoomDatabase() {
                 context.applicationContext,
                 NovaDatabase::class.java,
                 "nova.db",
-            ).setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING).build().also { instance = it }
+            )
+                .openHelperFactory(NovaDatabaseEncryption.prepareAndCreateFactory(context.applicationContext))
+                .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
+                .build().also { instance = it }
         }
     }
 }

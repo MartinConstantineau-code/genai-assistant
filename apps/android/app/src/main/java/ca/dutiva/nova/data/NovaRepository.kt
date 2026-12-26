@@ -128,10 +128,13 @@ data class SyncAllResult(
     val documents: List<NovaDocument>,
 )
 
-class NovaRepository(context: Context) {
+class NovaRepository(
+    context: Context,
+    database: NovaDatabase = NovaDatabase.get(context.applicationContext),
+) {
     private val appContext = context.applicationContext
     private val prefs = context.getSharedPreferences("nova_native_prefs", Context.MODE_PRIVATE)
-    private val db = NovaDatabase.get(appContext)
+    private val db = database
     private val dao = db.dao()
 
     init {

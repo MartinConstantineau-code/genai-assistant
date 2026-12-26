@@ -11,7 +11,7 @@ ksp {
 
 android {
     namespace = "ca.dutiva.nova"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "ca.dutiva.nova"
@@ -19,6 +19,7 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "1.0.0"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Point to your deployed Nova web/Express server URL (no trailing slash)
         buildConfigField(
@@ -78,6 +79,8 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.room:room-runtime:2.8.5")
     implementation("androidx.room:room-ktx:2.8.5")
+    // SQLCipher encrypts the local-first Room store and supplies the AndroidX SQLite integration.
+    implementation("net.zetetic:sqlcipher-android:4.22.0")
     ksp("androidx.room:room-compiler:2.8.5")
     implementation(files("libs/litertlm.aar"))
     implementation("com.google.ai.edge.litert:litert:2.5.0")
@@ -88,6 +91,9 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("androidx.test:core:1.7.0")
     testImplementation("org.robolectric:robolectric:4.18.1")
+
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test:runner:1.7.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }

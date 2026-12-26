@@ -1,7 +1,9 @@
 package ca.dutiva.nova.data
 
 import android.content.Context
+import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import ca.dutiva.nova.data.db.NovaDatabase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,7 +36,8 @@ class NovaRepositoryStorageTest {
             .putString("deleted_memories", """["deleted memory"]""")
             .commit()
 
-        val repo = NovaRepository(context)
+        val database = Room.inMemoryDatabaseBuilder(context, NovaDatabase::class.java).build()
+        val repo = NovaRepository(context, database)
 
         assertEquals(listOf("fact one", "fact two"), repo.loadMemories())
         assertEquals(listOf(NovaMood(1000, 4, "calm")), repo.loadMoods())
@@ -80,7 +83,7 @@ class NovaRepositoryStorageTest {
         repo.recordDeletedConversation("c2")
         repo.clearDeletedDocument("deleted-doc")
 
-        val reread = NovaRepository(context)
+        val reread = NovaRepository(context, database)
         assertEquals(listOf("new fact"), reread.loadMemories())
         assertEquals(listOf(NovaMood(3000, 5, "better")), reread.loadMoods())
         assertEquals(listOf("new.txt"), reread.loadDocuments().map { it.name })
@@ -88,5 +91,6 @@ class NovaRepositoryStorageTest {
         assertEquals(listOf("n1"), reread.loadConversations()[0].messages.map { it.id })
         assertEquals(listOf("deleted-c", "c2"), reread.loadDeletedConversationIds())
         assertFalse(reread.loadDeletedDocumentNames().contains("deleted-doc"))
+        database.close()
     }
 }

@@ -6,7 +6,9 @@ Last updated: December 2026
 
 Nova is local-first. Chat prefers an on-device or user-configured local AI
 model, documents are indexed locally, and conversation data is stored on the
-device. Cross-device cloud sync is off by default. Cloud services are used
+device. On Android, the relational local store is SQLCipher-encrypted with a
+random device key wrapped by Android Keystore. Cross-device cloud sync is off
+by default. Cloud services are used
 only as a fallback or for capabilities that are explicitly cloud-backed, such
 as web search, image understanding/generation, server reminders/routines and
 optional sync.
