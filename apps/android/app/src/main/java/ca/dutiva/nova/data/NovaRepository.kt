@@ -137,6 +137,9 @@ class NovaRepository(
     private val db = database
     private val dao = db.dao()
 
+    internal val backupDatabase: NovaDatabase
+        get() = db
+
     init {
         migrateLegacyStorageIfNeeded()
     }
@@ -455,6 +458,52 @@ class NovaRepository(
     var fontFamily: String
         get() = prefs.getString("font_family", "system") ?: "system"
         set(value) = prefs.edit().putString("font_family", value.ifBlank { "system" }).apply()
+
+    internal fun collectBackupSettings() = NovaBackupSettings(
+        serverUrl = serverUrl,
+        assistantName = assistantName,
+        offlineMode = offlineMode,
+        cloudSyncEnabled = cloudSyncEnabled,
+        selectedModel = selectedModel,
+        tone = tone,
+        focusMode = focusMode,
+        speakReplies = speakReplies,
+        webSearch = webSearch,
+        thinkingMode = thinkingMode,
+        voiceEngine = voiceEngine,
+        voiceName = voiceName,
+        localServerUrl = localServerUrl,
+        localServerModel = localServerModel,
+        autoFallbackToLocal = autoFallbackToLocal,
+        chatBubbleRadius = chatBubbleRadius,
+        accentTint = accentTint,
+        bubbleTintStyle = bubbleTintStyle,
+        fontFamily = fontFamily,
+    )
+
+    internal fun restoreBackupSettings(settings: NovaBackupSettings) {
+        serverUrl = settings.serverUrl
+        assistantName = settings.assistantName
+        offlineMode = settings.offlineMode
+        // Sync credentials are never portable backup contents. Re-enabling cloud sync is an
+        // explicit post-restore user action rather than a silent network opt-in.
+        cloudSyncEnabled = false
+        selectedModel = settings.selectedModel
+        tone = settings.tone
+        focusMode = settings.focusMode
+        speakReplies = settings.speakReplies
+        webSearch = settings.webSearch
+        thinkingMode = settings.thinkingMode
+        voiceEngine = settings.voiceEngine
+        voiceName = settings.voiceName
+        localServerUrl = settings.localServerUrl
+        localServerModel = settings.localServerModel
+        autoFallbackToLocal = settings.autoFallbackToLocal
+        chatBubbleRadius = settings.chatBubbleRadius
+        accentTint = settings.accentTint
+        bubbleTintStyle = settings.bubbleTintStyle
+        fontFamily = settings.fontFamily
+    }
 
     fun liveWebSocketUrl(): String {
         val base = serverUrl.trimEnd('/')

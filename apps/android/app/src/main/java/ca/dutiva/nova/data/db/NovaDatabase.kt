@@ -160,8 +160,44 @@ interface NovaDao {
     @Query("SELECT * FROM tombstones WHERE kind = :kind ORDER BY position ASC")
     suspend fun tombstones(kind: String): List<TombstoneEntity>
 
+    @Query("SELECT * FROM annotations ORDER BY documentName ASC, position ASC")
+    suspend fun allAnnotations(): List<AnnotationEntity>
+
+    @Query("SELECT * FROM tombstones ORDER BY position ASC")
+    suspend fun allTombstones(): List<TombstoneEntity>
+
+    @Query("SELECT * FROM storage_meta ORDER BY key ASC")
+    suspend fun allStorageMeta(): List<StorageMetaEntity>
+
     @Query("SELECT value FROM storage_meta WHERE key = :key")
     suspend fun storageMeta(key: String): String?
+
+    @Query("SELECT * FROM conversations WHERE id = :id")
+    suspend fun conversation(id: String): ConversationEntity?
+
+    @Query("SELECT * FROM messages WHERE conversationId = :conversationId AND id = :id")
+    suspend fun message(conversationId: String, id: String): MessageEntity?
+
+    @Query("SELECT * FROM legacy_messages WHERE id = :id")
+    suspend fun legacyMessage(id: String): LegacyMessageEntity?
+
+    @Query("SELECT * FROM memories WHERE fact = :fact")
+    suspend fun memory(fact: String): MemoryEntity?
+
+    @Query("SELECT * FROM moods WHERE rowId = :rowId")
+    suspend fun mood(rowId: Long): MoodEntity?
+
+    @Query("SELECT * FROM documents WHERE name = :name")
+    suspend fun document(name: String): DocumentEntity?
+
+    @Query("SELECT * FROM annotations WHERE documentName = :documentName AND id = :id")
+    suspend fun annotation(documentName: String, id: String): AnnotationEntity?
+
+    @Query("SELECT * FROM tombstones WHERE kind = :kind AND value = :value")
+    suspend fun tombstone(kind: String, value: String): TombstoneEntity?
+
+    @Query("SELECT * FROM storage_meta WHERE key = :key")
+    suspend fun storageMetaRow(key: String): StorageMetaEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertConversations(items: List<ConversationEntity>)
