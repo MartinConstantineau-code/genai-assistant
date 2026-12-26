@@ -80,6 +80,9 @@ internal fun NovaBackupSection(
                 error = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (invalid: BackupValidationException) {
+                error = invalid.message ?: "Backup contents are invalid."
+                message = null
             } catch (_: Exception) {
                 error = "Could not save the backup file."
                 message = null
