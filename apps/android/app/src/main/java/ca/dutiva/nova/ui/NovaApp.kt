@@ -229,6 +229,45 @@ fun NovaApp(startAction: String? = null) {
         repo.saveConversations(conversations.toList())
     }
 
+    fun reloadAfterBackupRestore() {
+        val restoredConversations = repo.loadConversations()
+        conversations.clear()
+        if (restoredConversations.isNotEmpty()) {
+            conversations.addAll(restoredConversations)
+        } else {
+            val now = System.currentTimeMillis()
+            conversations.add(
+                NovaConversation(
+                    id = "conv_${now}_empty",
+                    title = "New chat",
+                    createdAt = now,
+                    updatedAt = now,
+                ),
+            )
+        }
+        activeConvId = conversations.firstOrNull()?.id ?: ""
+        memories.clear(); memories.addAll(repo.loadMemories())
+        documents.clear(); documents.addAll(repo.loadDocuments())
+        moods.clear(); moods.addAll(repo.loadMoods())
+        speakReplies = repo.speakReplies
+        webSearch = repo.webSearch
+        thinkingMode = repo.thinkingMode
+        offlineMode = repo.offlineMode
+        autoFallbackToLocal = repo.autoFallbackToLocal
+        localServerUrl = repo.localServerUrl
+        localServerModel = repo.localServerModel
+        chatBubbleRadius = repo.chatBubbleRadius
+        accentTint = repo.accentTint
+        bubbleTintStyle = repo.bubbleTintStyle
+        fontFamily = repo.fontFamily
+        voiceEngine = repo.voiceEngine
+        voiceName = repo.voiceName
+        assistantName = repo.assistantName
+        serverUrl = repo.serverUrl
+        cloudSyncEnabled = repo.cloudSyncEnabled
+        syncCode = repo.userId
+    }
+
 // Launcher-shortcut actions
     androidx.compose.runtime.LaunchedEffect(startAction) {
         when (startAction) {
@@ -1179,6 +1218,12 @@ fun NovaApp(startAction: String? = null) {
                                 )
                             }
                         },
+                        backupContent = {
+                            NovaBackupSection(
+                                repository = repo,
+                                onRestored = { reloadAfterBackupRestore() },
+                            )
+                        },
                     )
                 }
 
@@ -2085,6 +2130,7 @@ private fun SettingsTab(
     onSetPin: (String) -> Unit,
     onRemovePin: () -> Unit,
     offlineContent: @Composable () -> Unit = {},
+    backupContent: @Composable () -> Unit = {},
 ) {
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
@@ -2285,6 +2331,8 @@ private fun SettingsTab(
         }
         HorizontalDivider()
         offlineContent()
+        HorizontalDivider()
+        backupContent()
         HorizontalDivider()
         Text("Security", style = MaterialTheme.typography.titleMedium)
         if (pinSet) {

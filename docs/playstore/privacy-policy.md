@@ -8,7 +8,8 @@ Nova is local-first. Chat prefers an on-device or user-configured local AI
 model, documents are indexed locally, and conversation data is stored on the
 device. On Android, the relational local store is SQLCipher-encrypted with a
 random device key wrapped by Android Keystore. Cross-device cloud sync is off
-by default. Cloud services are used
+by default. Portable backups are user-initiated and protected by a user-chosen
+passphrase; Android OS Auto Backup is disabled. Cloud services are used
 only as a fallback or for capabilities that are explicitly cloud-backed, such
 as web search, image understanding/generation, server reminders/routines and
 optional sync.
@@ -27,6 +28,7 @@ Nova has no accounts, no analytics, no advertising, and no tracking SDKs.
 | Web searches | Only when you enable or ask for search: the necessary query/request is sent through the configured Nova server. |
 | Reminders, routines and briefings | These automation features are currently server-backed. If you use them, their content and schedule are stored on the configured Nova server so they can fire while the app is closed. Fresh installs do not poll the automation server in the background before these features are used. |
 | Cloud sync | Off by default. If enabled, conversations, memories, document metadata/content needed for sync, wellbeing entries and related state are uploaded to the configured Nova server under your sync code. |
+| Encrypted backups | Created only when you choose export in Settings. The file is encrypted with your chosen passphrase and stored where you choose. PIN hashes, sync credentials, downloaded models and original PDF files are excluded. |
 
 ## Network access
 
@@ -46,7 +48,9 @@ There are no analytics, crash-reporting SDKs, or advertising SDKs in the app.
 
 Local data remains on your device. Clearing the app's storage (Android Settings
 → Apps → Nova → Storage → Clear data) or uninstalling the app permanently
-deletes local conversations, document indexes, model files and settings.
+deletes local conversations, document indexes, model files and settings. It does
+not delete encrypted backup files you exported to shared storage or another
+provider; those files remain under your control and can be deleted separately.
 
 If you enabled cloud sync or used server-backed automation, delete the matching
 server-side data or stop using that server/account namespace. Nova does not
