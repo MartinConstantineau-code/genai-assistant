@@ -64,7 +64,16 @@ class NovaRepositoryStorageTest {
         assertEquals(1, documents[0].annotations.size)
         assertEquals("quoted", documents[0].annotations[0].quote)
         assertEquals(2, documents[0].annotations[0].page)
-        assertTrue(prefs.contains("memories"))
+        listOf(
+            "conversations",
+            "messages",
+            "memories",
+            "moods",
+            "documents",
+            "deleted_conv_ids",
+            "deleted_doc_names",
+            "deleted_memories",
+        ).forEach { assertFalse(prefs.contains(it)) }
 
         repo.saveMemories(listOf("new fact"))
         repo.saveMoods(listOf(NovaMood(3000, 5, "better")))
@@ -91,6 +100,10 @@ class NovaRepositoryStorageTest {
         assertEquals(listOf("n1"), reread.loadConversations()[0].messages.map { it.id })
         assertEquals(listOf("deleted-c", "c2"), reread.loadDeletedConversationIds())
         assertFalse(reread.loadDeletedDocumentNames().contains("deleted-doc"))
+
+        prefs.edit().putString("memories", """["leftover plaintext"]""").commit()
+        NovaRepository(context, database)
+        assertFalse(prefs.contains("memories"))
         database.close()
     }
 }

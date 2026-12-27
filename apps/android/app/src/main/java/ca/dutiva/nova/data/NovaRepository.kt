@@ -136,6 +136,16 @@ class NovaRepository(
     private val prefs = context.getSharedPreferences("nova_native_prefs", Context.MODE_PRIVATE)
     private val db = database
     private val dao = db.dao()
+    private val legacyPlaintextKeys = listOf(
+        "conversations",
+        "messages",
+        "memories",
+        "moods",
+        "documents",
+        "deleted_conv_ids",
+        "deleted_doc_names",
+        "deleted_memories",
+    )
 
     init {
         migrateLegacyStorageIfNeeded()
@@ -324,10 +334,28 @@ class NovaRepository(
         dao.storageMeta(StorageMeta.LEGACY_IMPORT_COMPLETE) == "true"
     }
 
+    private fun hasLegacyPlaintextKeys(): Boolean = legacyPlaintextKeys.any { prefs.contains(it) }
+
+    private fun removeLegacyPlaintextKeys() {
+        val editor = prefs.edit()
+        legacyPlaintextKeys.forEach { editor.remove(it) }
+        if (!editor.commit()) {
+            val retry = prefs.edit()
+            legacyPlaintextKeys.forEach { retry.remove(it) }
+            retry.apply()
+        }
+    }
+
     private fun migrateLegacyStorageIfNeeded() {
-        if (legacyImportComplete()) return
+        if (legacyImportComplete()) {
+            if (hasLegacyPlaintextKeys()) removeLegacyPlaintextKeys()
+            return
+        }
         synchronized(NovaDatabase::class.java) {
-            if (legacyImportComplete()) return
+            if (legacyImportComplete()) {
+                if (hasLegacyPlaintextKeys()) removeLegacyPlaintextKeys()
+                return
+            }
             val conversations = legacyLoadConversations()
             val documents = legacyLoadDocuments()
             runBlocking {
@@ -344,6 +372,7 @@ class NovaRepository(
                         tombstoneEntities(TombstoneKind.MEMORY, legacyLoadStringList("deleted_memories")),
                 )
             }
+            removeLegacyPlaintextKeys()
         }
     }
 
